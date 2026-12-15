@@ -1,0 +1,48 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'C:\\Program Files\\nodejs\\node.exe' 'C:\\Users\\onimu\\AppData\\Roaming\\npm\\node_modules\\@shadow-software-platform\\numberone\\dist\\cli.js' hook dispatch --workspace 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\shadow-software-platform\\shadow-dojo-live-wallpaper' --harness claude-code --event session-start --json"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'C:\\Program Files\\nodejs\\node.exe' 'C:\\Users\\onimu\\AppData\\Roaming\\npm\\node_modules\\@shadow-software-platform\\numberone\\dist\\cli.js' hook dispatch --workspace 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\shadow-software-platform\\shadow-dojo-live-wallpaper' --harness claude-code --event subagent-start --json"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'C:\\Program Files\\nodejs\\node.exe' 'C:\\Users\\onimu\\AppData\\Roaming\\npm\\node_modules\\@shadow-software-platform\\numberone\\dist\\cli.js' hook dispatch --workspace 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\shadow-software-platform\\shadow-dojo-live-wallpaper' --harness claude-code --event subagent-stop --json"
+          }
+        ]
+      }
+    ],
+    "TaskCompleted": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'C:\\Program Files\\nodejs\\node.exe' 'C:\\Users\\onimu\\AppData\\Roaming\\npm\\node_modules\\@shadow-software-platform\\numberone\\dist\\cli.js' hook dispatch --workspace 'V:\\Documentos\\USA\\Personal\\Projects\\Shadow Council Dojo\\ShadowCouncilDojo_Productions\\workspaces\\shadow-software-platform\\shadow-dojo-live-wallpaper' --harness claude-code --event task-completed --json"
+          }
+        ]
+      }
+    ]
+  }
+}
