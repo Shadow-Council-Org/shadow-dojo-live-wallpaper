@@ -35,8 +35,18 @@ Native Android OpenGL ES 3.0 Live Wallpaper combining the official Shadow Counci
 ## Build & Test
 
 ```bash
-# Run deterministic JVM unit tests and GLSL shader contract tests
-./gradlew testDebugUnitTest
+# Run deterministic JVM unit, shader contract, and benchmark-matrix contract tests
+./gradlew testDebugUnitTest lintDebug
+
+# Run on-device OpenGL ES 3.0 + Direct Boot + EGL recovery benchmark on any connected device
+./gradlew connectedDebugAndroidTest
+
+# Provision and benchmark across ALL 11 supported Android emulators (API 26..36, phones/tablet/foldable)
+./gradlew provisionBenchmarkEmulators
+./gradlew benchmarkEmulatorMatrix
+
+# Optional: benchmark a subset of devices
+./gradlew benchmarkEmulatorMatrix -PbenchmarkDevices=api26_pixel2,api35_fold,api36_pixel9proxl
 
 # Build debug APK
 ./gradlew assembleDebug
@@ -44,6 +54,8 @@ Native Android OpenGL ES 3.0 Live Wallpaper combining the official Shadow Counci
 # Build signed R8-minified release APK (requires keystore.properties or RELEASE_* env vars)
 ./gradlew assembleRelease
 ```
+
+Reports (`benchmark-matrix.json`, `benchmark-matrix.md`, `TEST-EmulatorBenchmarkMatrix.xml`, and per-device live screenshots) are written to `app/build/reports/emulator-benchmark/`. Heavy emulator system images and AVDs default to `D:\AndroidSdkMatrix` on Windows (override via `DOJO_BENCH_SDK_CACHE` / `DOJO_BENCH_AVD_HOME`).
 
 ### Release Signing Configuration
 

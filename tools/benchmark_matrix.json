@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "applicationId": "com.shadowcouncildojo.livewallpaper",
+  "minSupportedApi": 26,
+  "maxSupportedApi": 36,
+  "warmupFrames": 20,
+  "timedFrames": 60,
+  "thresholds": {
+    "maxGlErrors": 0,
+    "maxCrashCount": 0,
+    "minNonBlackPixelRatio": 0.25,
+    "maxDalvikHeapMb": 12.0,
+    "maxColdStartMs": 5000,
+    "maxHostGpuDefaultP95Ms": 16.67,
+    "maxHostGpuSatsuiP95Ms": 33.33,
+    "maxSoftwareDefaultP95Ms": 400.0
+  },
+  "devices": [
+    {
+      "id": "api26_pixel2",
+      "avdName": "dojo_bench_api26_pixel2",
+      "api": 26,
+      "androidVersion": "8.0",
+      "deviceProfile": "pixel_2",
+      "formFactor": "compact_phone",
+      "systemImage": "system-images;android-26;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "minSdk floor (Oreo), Adaptive Icon v26"
+    },
+    {
+      "id": "api27_pixel2xl",
+      "avdName": "dojo_bench_api27_pixel2xl",
+      "api": 27,
+      "androidVersion": "8.1",
+      "deviceProfile": "pixel_2_xl",
+      "formFactor": "qhd_tall_phone",
+      "systemImage": "system-images;android-27;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "WallpaperColors onComputeColors intro + QHD+ fillrate"
+    },
+    {
+      "id": "api28_pixel3",
+      "avdName": "dojo_bench_api28_pixel3",
+      "api": 28,
+      "androidVersion": "9",
+      "deviceProfile": "pixel_3",
+      "formFactor": "phone_cutout",
+      "systemImage": "system-images;android-28;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "Display cutouts + Pie power management"
+    },
+    {
+      "id": "api29_pixel4",
+      "avdName": "dojo_bench_api29_pixel4",
+      "api": 29,
+      "androidVersion": "10",
+      "deviceProfile": "pixel_4",
+      "formFactor": "phone_90hz",
+      "systemImage": "system-images;android-29;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "PowerManager thermal listener + Dark Theme"
+    },
+    {
+      "id": "api30_pixel5",
+      "avdName": "dojo_bench_api30_pixel5",
+      "api": 30,
+      "androidVersion": "11",
+      "deviceProfile": "pixel_5",
+      "formFactor": "phone_punchhole",
+      "systemImage": "system-images;android-30;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "Surface.setFrameRate + onZoomChanged"
+    },
+    {
+      "id": "api31_pixel6",
+      "avdName": "dojo_bench_api31_pixel6",
+      "api": 31,
+      "androidVersion": "12",
+      "deviceProfile": "pixel_6",
+      "formFactor": "phone_material_you",
+      "systemImage": "system-images;android-31;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "Material You dynamic colors + data_extraction_rules"
+    },
+    {
+      "id": "api32_tablet",
+      "avdName": "dojo_bench_api32_tablet",
+      "api": 32,
+      "androidVersion": "12L",
+      "deviceProfile": "medium_tablet",
+      "formFactor": "tablet",
+      "systemImage": "system-images;android-32;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "12L large-screen tablet aspect-safe cover framing"
+    },
+    {
+      "id": "api33_pixel7pro",
+      "avdName": "dojo_bench_api33_pixel7pro",
+      "api": 33,
+      "androidVersion": "13",
+      "deviceProfile": "pixel_7_pro",
+      "formFactor": "qhd_flagship",
+      "systemImage": "system-images;android-33;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "Monochrome themed icon + QHD+ 1440x3120 stress"
+    },
+    {
+      "id": "api34_pixel8",
+      "avdName": "dojo_bench_api34_pixel8",
+      "api": 34,
+      "androidVersion": "14",
+      "deviceProfile": "pixel_8",
+      "formFactor": "flagship_phone",
+      "systemImage": "system-images;android-34;google_apis;x86_64",
+      "abi": "x86_64",
+      "milestone": "targetSdk=34 + LTPO ARR"
+    },
+    {
+      "id": "api35_fold",
+      "avdName": "dojo_bench_api35_fold",
+      "api": 35,
+      "androidVersion": "15",
+      "deviceProfile": "pixel_9_pro_fold",
+      "formFactor": "foldable",
+      "systemImage": "system-images;android-35;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "Foldable near-square aspect framing + edge-to-edge"
+    },
+    {
+      "id": "api36_pixel9proxl",
+      "avdName": "dojo_bench_api36_pixel9proxl",
+      "api": 36,
+      "androidVersion": "16",
+      "deviceProfile": "pixel_9_pro_xl",
+      "formFactor": "qhd_pro_xl",
+      "systemImage": "system-images;android-36;default;x86_64",
+      "abi": "x86_64",
+      "milestone": "Android 16 latest GA QHD+ flagship"
+    }
+  ]
+}

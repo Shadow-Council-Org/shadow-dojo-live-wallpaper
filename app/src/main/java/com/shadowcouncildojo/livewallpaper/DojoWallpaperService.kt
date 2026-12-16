@@ -162,7 +162,9 @@ class DojoWallpaperService : WallpaperService() {
             }
         }
 
-        override fun onComputeColors(): WallpaperColors {
+        @android.annotation.TargetApi(Build.VERSION_CODES.O_MR1)
+        override fun onComputeColors(): WallpaperColors? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
             val c = WallpaperSettings.computeThemeColors(renderer.settings)
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 WallpaperColors(
@@ -303,7 +305,9 @@ class DojoWallpaperService : WallpaperService() {
             val newColors = WallpaperSettings.computeThemeColors(updated)
             if (!newColors.contentEquals(lastThemeColors)) {
                 lastThemeColors = newColors
-                runCatching { notifyColorsChanged() }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    runCatching { notifyColorsChanged() }
+                }
             }
         }
 
@@ -579,23 +583,29 @@ class DojoWallpaperService : WallpaperService() {
             if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) return false
 
             // Explicitly disable depth/stencil/MSAA buffers (saves ~10MB GPU tile/VRAM at 1080x2404)
-            val attribs = intArrayOf(
-                EGL14.EGL_RED_SIZE, 8,
-                EGL14.EGL_GREEN_SIZE, 8,
-                EGL14.EGL_BLUE_SIZE, 8,
-                EGL14.EGL_ALPHA_SIZE, 8,
-                EGL14.EGL_DEPTH_SIZE, 0,
-                EGL14.EGL_STENCIL_SIZE, 0,
-                EGL14.EGL_SAMPLE_BUFFERS, 0,
-                EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR,
-                EGL14.EGL_NONE
-            )
-            val configs = arrayOfNulls<EGLConfig>(1)
-            val numCfg = IntArray(1)
-            if (!EGL14.eglChooseConfig(eglDisplay, attribs, 0, configs, 0, 1, numCfg, 0) || numCfg[0] == 0) {
-                return false
+            fun chooseCfg(renderableType: Int): EGLConfig? {
+                val attribs = intArrayOf(
+                    EGL14.EGL_RED_SIZE, 8,
+                    EGL14.EGL_GREEN_SIZE, 8,
+                    EGL14.EGL_BLUE_SIZE, 8,
+                    EGL14.EGL_ALPHA_SIZE, 8,
+                    EGL14.EGL_DEPTH_SIZE, 0,
+                    EGL14.EGL_STENCIL_SIZE, 0,
+                    EGL14.EGL_SAMPLE_BUFFERS, 0,
+                    EGL14.EGL_RENDERABLE_TYPE, renderableType,
+                    EGL14.EGL_NONE
+                )
+                val configs = arrayOfNulls<EGLConfig>(1)
+                val numCfg = IntArray(1)
+                return if (EGL14.eglChooseConfig(eglDisplay, attribs, 0, configs, 0, 1, numCfg, 0) && numCfg[0] > 0) {
+                    configs[0]
+                } else {
+                    null
+                }
             }
-            val cfg = configs[0] ?: return false
+            val cfg = chooseCfg(EGLExt.EGL_OPENGL_ES3_BIT_KHR)
+                ?: chooseCfg(EGL14.EGL_OPENGL_ES2_BIT)
+                ?: return false
 
             val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
             eglContext = EGL14.eglCreateContext(eglDisplay, cfg, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)

@@ -584,7 +584,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         val bar = SeekBar(this).apply {
             max = steps
-            minHeight = dp(40f)
+            minimumHeight = dp(40f)
             contentDescription = label
             thumbTintList = ColorStateList.valueOf(COL_ACCENT)
             progressTintList = ColorStateList.valueOf(COL_PRIMARY)

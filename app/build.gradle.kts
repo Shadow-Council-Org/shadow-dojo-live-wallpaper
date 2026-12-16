@@ -35,6 +35,7 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "1.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Reproducible & privacy-hardened release packaging: no Play dependency block or VCS leak
@@ -104,4 +105,39 @@ android {
 dependencies {
     // Zero third-party runtime dependencies: pure Android SDK + OpenGL ES 3.0
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.1")
+    androidTestImplementation("androidx.test:core:1.6.1")
+}
+
+val benchmarkPython: String = System.getenv("DOJO_BENCH_PYTHON")
+    ?: if (System.getProperty("os.name").lowercase().contains("win")) "python" else "python3"
+
+tasks.register<Exec>("provisionBenchmarkEmulators") {
+    group = "verification"
+    description = "Provisions Android Emulator system images and AVDs for all supported API levels (26..36)."
+    workingDir = rootProject.projectDir
+    val deviceFilter = (project.findProperty("benchmarkDevices") as String?)?.trim().orEmpty()
+    val cmd = mutableListOf(benchmarkPython, "tools/emulator_benchmark_matrix.py", "--provision-only")
+    if (deviceFilter.isNotEmpty()) {
+        cmd += listOf("--devices", deviceFilter)
+    }
+    commandLine(cmd)
+}
+
+tasks.register<Exec>("benchmarkEmulatorMatrix") {
+    group = "verification"
+    description = "Runs the on-device OpenGL ES 3.0, memory, cold-start, and lifecycle benchmark suite across all supported Android emulators (API 26..36)."
+    dependsOn("assembleDebug", "assembleDebugAndroidTest")
+    workingDir = rootProject.projectDir
+    val deviceFilter = (project.findProperty("benchmarkDevices") as String?)?.trim().orEmpty()
+    val provision = (project.findProperty("benchmarkProvision") as String?)?.equals("true", ignoreCase = true) == true
+    val cmd = mutableListOf(benchmarkPython, "tools/emulator_benchmark_matrix.py")
+    if (provision) {
+        cmd += "--provision"
+    }
+    if (deviceFilter.isNotEmpty()) {
+        cmd += listOf("--devices", deviceFilter)
+    }
+    commandLine(cmd)
 }
