@@ -129,6 +129,8 @@ mediump vec3 evalAurora(vec2 uv, float t, mediump float tealBlend) {
     float dir = (c == 1 || c == 3) ? -1.0 : 1.0;
     float speed = (0.09 + fc * 0.028) * dir;
     float baseH = 0.50 + fc * 0.105;
+    // Analytic pre-reject before sin/vnoise: |fold1+fold2+foldNoise| <= 0.151, so p.y < baseH-0.24 guarantees dy < -0.09
+    if (p.y < baseH - 0.24) continue;
 
     float fold1 = sin(p.x * (2.8 + fc * 0.85) + t * speed * 2.8 + fc * 1.9) * 0.075;
     float fold2 = sin(p.x * (6.2 - fc * 0.7) - t * speed * 1.9 + fc * 3.7) * 0.028;
@@ -511,9 +513,12 @@ void main() {
 
         const int STEPS = 18;
         const float INV_STEPS = 1.0 / 18.0;
+        float stepDy = rayReach * INV_STEPS;
+        // Jump directly past empty upper-sky steps where sy <= 0.0 (100% bit-exact)
+        int iStart = (maskUv.y < 0.0) ? clamp(int(floor(-maskUv.y / stepDy)), 0, STEPS) : 0;
         float basePhase1 = maskUv.x * 6.5 + uTime * 0.78;
         float basePhase2 = maskUv.x * 11.3 - uTime * 0.92;
-        for (int i = 0; i < STEPS; i++) {
+        for (int i = iStart; i < STEPS; i++) {
           float frac = (float(i) + igNoise) * INV_STEPS;
           float sy = maskUv.y + frac * rayReach;
           if (sy >= 1.0) break;

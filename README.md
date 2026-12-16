@@ -8,8 +8,8 @@ Native Android OpenGL ES 3.0 Live Wallpaper combining the official Shadow Counci
 - **Clean Silhouette Occlusion:** Volumetric purple smoke billows strictly from behind the black foreground temple, stone lanterns, trees, and monoliths (`openBehindSil` matte), keeping bottom silhouettes razor-clean.
 - **Gimbal-Lock-Free 3D Depth Parallax:** Quaternion local-frame tilt tracker (`GyroTiltTracker` on `TYPE_GAME_ROTATION_VECTOR`) smoothly shifts stars, backdrop, sky aurora, smoke, drifting leaves, and counter-parallax mask across upright viewing postures (`60°–120°`) without Euler gimbal lock, gently re-centering over `4.0 s`.
 - **Smart Single-Screen & Multi-Screen Centering:** `WallpaperOffsetMapper` automatically keeps single-screen launchers (including Pixel Launcher's `MIN_PARALLAX_PAGE_SPAN = 4`) dead-center on the Dojo temple while gliding symmetrically on multi-page setups.
-- **Battery & Material You Native:** Dedicated `EGL14` render thread pauses GPU work and unregisters sensors whenever hidden or screen-off; adaptive `60 fps` / `30 fps` Battery Saver pacing; Material You `onComputeColors()` harmonization.
-- **Companion Settings Studio:** Jetpack Compose Material 3 app with embedded live `GLSurfaceView` + live gyro preview, 4 presets (`Dojo Default`, `Satsui`, `Aurora`, `AMOLED`), and real-time GLSL uniform sliders.
+- **Battery & Material You Native:** Dedicated `EGL14` render thread (no wasted depth/stencil buffers) pauses GPU work and unregisters sensors whenever hidden or screen-off; `0` per-frame Binder IPCs; `Surface.setFrameRate()` LTPO ARR `60 fps` / `30 fps` Battery Saver pacing; Material You `onComputeColors()` harmonization.
+- **Zero-Dependency Settings Studio:** Pure Android SDK Material Dark UI (`0` third-party runtime libraries, `0` permissions) with embedded live `GLSurfaceView` + live gyro preview, 4 presets (`Dojo Default`, `Satsui`, `Aurora`, `AMOLED`), and real-time GLSL uniform sliders.
 
 ## Locked Default Parameters (`v1.0.0`)
 

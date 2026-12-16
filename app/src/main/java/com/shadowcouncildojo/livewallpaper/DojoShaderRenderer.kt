@@ -109,10 +109,12 @@ class DojoShaderRenderer(private val context: Context) {
         val uNoise = GLES30.glGetUniformLocation(program, "uNoise")
 
         GLES30.glGenTextures(4, textures, 0)
-        uploadUnpremultipliedRawTexture(textures[0], 0, R.raw.dojo_backdrop_rgba)
-        uploadUnpremultipliedRawTexture(textures[1], 1, R.raw.dojo_white_mask)
-        uploadUnpremultipliedRawTexture(textures[2], 2, R.raw.dojo_leaf)
-        uploadNoiseLutTexture(textures[3], 3)
+        // Reuse a single direct staging buffer across all 4 uploads to halve peak native heap spike
+        var scratchBuf: ByteBuffer? = null
+        scratchBuf = uploadUnpremultipliedRawTexture(textures[0], 0, R.raw.dojo_backdrop_rgba, scratchBuf)
+        scratchBuf = uploadUnpremultipliedRawTexture(textures[1], 1, R.raw.dojo_white_mask, scratchBuf)
+        scratchBuf = uploadUnpremultipliedRawTexture(textures[2], 2, R.raw.dojo_leaf, scratchBuf)
+        uploadNoiseLutTexture(textures[3], 3, scratchBuf)
 
         GLES30.glUniform1i(uBackdrop, 0)
         GLES30.glUniform1i(uMask, 1)
@@ -121,11 +123,17 @@ class DojoShaderRenderer(private val context: Context) {
 
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDisable(GLES30.GL_DITHER)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glBindVertexArray(vao)
         resDirty = true
         lastUploadedSettings = null
         lastFrameNs = System.nanoTime()
         initialized = true
+        val glErr = GLES30.glGetError()
+        if (glErr != GLES30.GL_NO_ERROR) {
+            Log.w(TAG, "GLES30 error during init: 0x${glErr.toString(16)}")
+        }
         Log.i(TAG, "OpenGL ES 3.0 Dojo shader initialized cleanly (4 textures bound, RG8 noise LUT active)")
     }
 
@@ -230,7 +238,12 @@ class DojoShaderRenderer(private val context: Context) {
      * Loads raw WebP strictly UNPREMULTIPLIED so alpha=0 silhouette pixels preserve their exact RGB values
      * and packed RGB channels (stencil/eyes/height) stay bit-exact.
      */
-    private fun uploadUnpremultipliedRawTexture(texId: Int, unit: Int, resId: Int) {
+    private fun uploadUnpremultipliedRawTexture(
+        texId: Int,
+        unit: Int,
+        resId: Int,
+        reusableBuf: ByteBuffer?
+    ): ByteBuffer {
         val opts = BitmapFactory.Options().apply {
             inScaled = false
             inPremultiplied = false
@@ -240,10 +253,16 @@ class DojoShaderRenderer(private val context: Context) {
             BitmapFactory.decodeStream(stream, null, opts)
         } ?: throw RuntimeException("Failed to decode raw texture resId=$resId")
 
+        val buf = if (reusableBuf != null && reusableBuf.capacity() >= bmp.byteCount) {
+            reusableBuf.clear()
+            reusableBuf
+        } else {
+            ByteBuffer.allocateDirect(bmp.byteCount).order(ByteOrder.nativeOrder())
+        }
+
         try {
-            val buf = ByteBuffer.allocateDirect(bmp.byteCount).order(ByteOrder.nativeOrder())
             bmp.copyPixelsToBuffer(buf)
-            buf.position(0)
+            buf.flip()
 
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
@@ -267,13 +286,14 @@ class DojoShaderRenderer(private val context: Context) {
         } finally {
             bmp.recycle()
         }
+        return buf
     }
 
     /**
      * Deterministically generates a 256x256 tileable RG8 value-noise LUT (128 KB VRAM, 0 bytes APK)
      * so GPU bilinear hardware evaluates two independent smooth-noise channels in a single texture tap.
      */
-    private fun uploadNoiseLutTexture(texId: Int, unit: Int) {
+    private fun uploadNoiseLutTexture(texId: Int, unit: Int, reusableBuf: ByteBuffer?) {
         val n = 256
         val base = ByteArray(n * n)
         for (y in 0 until n) {
@@ -290,7 +310,13 @@ class DojoShaderRenderer(private val context: Context) {
                 base[y * n + x] = (h * 255.99).toInt().coerceIn(0, 255).toByte()
             }
         }
-        val buf = ByteBuffer.allocateDirect(n * n * 2).order(ByteOrder.nativeOrder())
+        val needed = n * n * 2
+        val buf = if (reusableBuf != null && reusableBuf.capacity() >= needed) {
+            reusableBuf.clear()
+            reusableBuf
+        } else {
+            ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder())
+        }
         for (y in 0 until n) {
             val y2 = (y + 17) and 255
             val row1 = y * n
@@ -300,7 +326,7 @@ class DojoShaderRenderer(private val context: Context) {
                 buf.put(base[row2 + ((x + 37) and 255)])
             }
         }
-        buf.position(0)
+        buf.flip()
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)

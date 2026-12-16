@@ -106,7 +106,8 @@ object SettingsStore {
     fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun load(context: Context): WallpaperSettings = loadFrom(prefs(context))
+    fun load(context: Context): WallpaperSettings =
+        runCatching { loadFrom(prefs(context)) }.getOrElse { WallpaperSettings.DEFAULT }
 
     fun loadFrom(sp: SharedPreferences): WallpaperSettings {
         val d = WallpaperSettings.DEFAULT

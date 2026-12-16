@@ -51,6 +51,7 @@ class DojoWallpaperService : WallpaperService() {
         }
         private val quatBuf = FloatArray(4)
         private var lastSensorNs: Long = 0L
+        private var sensorRegistered = false
         private var loggedFirstSensorSample = false
 
         private var renderThread: EglRenderThread? = null
@@ -141,6 +142,7 @@ class DojoWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
+            if (visible == engineVisible) return
             engineVisible = visible
             if (visible) {
                 refreshPowerSaveMode()
@@ -207,8 +209,11 @@ class DojoWallpaperService : WallpaperService() {
         }
 
         private fun registerTiltSensor() {
-            unregisterTiltSensor()
-            if (!renderer.settings.gyroParallax) return
+            if (!renderer.settings.gyroParallax) {
+                unregisterTiltSensor()
+                return
+            }
+            if (sensorRegistered) return
             tiltTracker.reset()
             lastSensorNs = 0L
             loggedFirstSensorSample = false
@@ -218,11 +223,15 @@ class DojoWallpaperService : WallpaperService() {
                 ?: sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
                 ?: return
             val ok = sensorManager.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
-            Log.i(TAG, "Tilt sensor registered=${ok} type=${rot.type} (${rot.name})")
+            sensorRegistered = ok
+            Log.i(TAG, "Tilt sensor registered=$ok type=${rot.type} (${rot.name})")
         }
 
         private fun unregisterTiltSensor() {
-            sensorManager.unregisterListener(this)
+            if (sensorRegistered) {
+                sensorManager.unregisterListener(this)
+                sensorRegistered = false
+            }
             lastSensorNs = 0L
         }
 
@@ -410,11 +419,15 @@ class DojoWallpaperService : WallpaperService() {
             val version = IntArray(2)
             if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) return false
 
+            // Explicitly disable depth/stencil/MSAA buffers (saves ~10MB GPU tile/VRAM at 1080x2404)
             val attribs = intArrayOf(
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
                 EGL14.EGL_BLUE_SIZE, 8,
                 EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_DEPTH_SIZE, 0,
+                EGL14.EGL_STENCIL_SIZE, 0,
+                EGL14.EGL_SAMPLE_BUFFERS, 0,
                 EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR,
                 EGL14.EGL_NONE
             )

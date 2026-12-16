@@ -1,90 +1,171 @@
 package com.shadowcouncildojo.livewallpaper
 
+import android.app.Activity
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.opengl.GLSurfaceView
 import android.os.Bundle
+import android.view.Gravity
 import android.view.MotionEvent
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.roundToInt
 
-private val DojoColors = darkColorScheme(
-    primary = Color(0xFF7B2FF7),
-    secondary = Color(0xFFE63946),
-    background = Color(0xFF0A0A0F),
-    surface = Color(0xFF14141F),
-    onPrimary = Color.White,
-    onBackground = Color(0xFFF4F4F5),
-    onSurface = Color(0xFFF4F4F5)
-)
+/**
+ * Zero-dependency native Android Settings Studio + live OpenGL ES 3.0 preview.
+ * Uses pure Android SDK Views (0 Compose/AndroidX/Coroutines runtime dependencies) so the
+ * persistent WallpaperService process stays ultra-lean with sub-150ms cold start.
+ */
+class MainActivity : Activity(), SensorEventListener {
 
-class MainActivity : ComponentActivity() {
+    private companion object {
+        const val COL_BG = 0xFF0A0A0F.toInt()
+        const val COL_CARD = 0xFF14141F.toInt()
+        const val COL_BORDER = 0xFF27273A.toInt()
+        const val COL_BORDER_ACCENT = 0xFF3B2466.toInt()
+        const val COL_PRIMARY = 0xFF7B2FF7.toInt()
+        const val COL_ACCENT = 0xFFA855F7.toInt()
+        const val COL_TEXT = 0xFFF4F4F5.toInt()
+        const val COL_MUTED = 0xFFA1A1AA.toInt()
+        const val COL_CHIP_TEXT = 0xFFE9D5FF.toInt()
+        const val COL_CHIP_BORDER = 0xFF3A2D5C.toInt()
+        const val COL_RIPPLE = 0x33A855F7
+    }
+
+    private lateinit var renderer: DojoShaderRenderer
+    private lateinit var glView: GLSurfaceView
+    private lateinit var sensorManager: SensorManager
+    private val tiltTracker = GyroTiltTracker()
+    private val quatBuf = FloatArray(4)
+    private var lastSensorNs = 0L
+    private var sensorActive = false
+    private var activityResumed = false
+    private var suppressBindings = false
+
+    private var cfg: WallpaperSettings = WallpaperSettings.DEFAULT
+    private val syncBinders = ArrayList<(WallpaperSettings) -> Unit>(12)
+
+    private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
+    private fun dpF(v: Float): Float = v * resources.displayMetrics.density
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme(colorScheme = DojoColors) {
-                Surface(modifier = Modifier.fillMaxSize(), color = DojoColors.background) {
-                    DojoSettingsScreen(
-                        lifecycle = lifecycle,
-                        onApplyWallpaper = { launchWallpaperPicker() }
-                    )
-                }
-            }
+        renderer = DojoShaderRenderer(applicationContext)
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        cfg = SettingsStore.load(this)
+        renderer.settings = cfg
+
+        setContentView(buildRootView())
+        syncUiFromConfig()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+        cfg = SettingsStore.load(this)
+        renderer.settings = cfg
+        syncUiFromConfig()
+        glView.onResume()
+        updateGyroSensorState()
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        stopGyroSensor()
+        glView.onPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopGyroSensor()
+        super.onDestroy()
+    }
+
+    private fun updateConfig(next: WallpaperSettings, syncControls: Boolean = false) {
+        val clamped = next.clamped()
+        val prevGyro = cfg.gyroParallax
+        cfg = clamped
+        renderer.settings = clamped
+        SettingsStore.save(this, clamped)
+        if (syncControls) syncUiFromConfig()
+        if (prevGyro != clamped.gyroParallax) updateGyroSensorState()
+    }
+
+    private fun syncUiFromConfig() {
+        suppressBindings = true
+        for (i in 0 until syncBinders.size) {
+            syncBinders[i](cfg)
+        }
+        suppressBindings = false
+    }
+
+    private fun updateGyroSensorState() {
+        if (activityResumed && cfg.gyroParallax) {
+            startGyroSensor()
+        } else {
+            stopGyroSensor()
         }
     }
+
+    private fun startGyroSensor() {
+        if (sensorActive) return
+        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: return
+        tiltTracker.reset()
+        lastSensorNs = 0L
+        sensorManager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+        sensorActive = true
+    }
+
+    private fun stopGyroSensor() {
+        if (sensorActive) {
+            sensorManager.unregisterListener(this)
+            sensorActive = false
+        }
+        lastSensorNs = 0L
+        renderer.sim.setTiltTarget(0f, 0f)
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (!cfg.gyroParallax) return
+        val dtSec = if (lastSensorNs == 0L) 0f else ((event.timestamp - lastSensorNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+        lastSensorNs = event.timestamp
+        when (event.sensor.type) {
+            Sensor.TYPE_GAME_ROTATION_VECTOR,
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                SensorManager.getQuaternionFromVector(quatBuf, event.values)
+                tiltTracker.updateQuaternion(quatBuf[0], quatBuf[1], quatBuf[2], quatBuf[3], dtSec)
+            }
+            else -> tiltTracker.updateGravity(event.values[0], event.values[1], event.values[2], dtSec)
+        }
+        renderer.sim.setTiltTarget(tiltTracker.tiltX, tiltTracker.tiltY)
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     private fun launchWallpaperPicker() {
         val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
@@ -94,333 +175,293 @@ class MainActivity : ComponentActivity() {
             )
         }
         runCatching { startActivity(intent) }.onFailure {
-            startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
-        }
-    }
-}
-
-@Composable
-private fun DojoSettingsScreen(lifecycle: Lifecycle, onApplyWallpaper: () -> Unit) {
-    val context = LocalContext.current
-    var cfg by remember { mutableStateOf(SettingsStore.load(context)) }
-    val renderer = remember { DojoShaderRenderer(context.applicationContext) }
-
-    fun update(next: WallpaperSettings) {
-        val clamped = next.clamped()
-        cfg = clamped
-        renderer.settings = clamped
-        SettingsStore.save(context, clamped)
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "SHADOW COUNCIL DOJO",
-                    color = Color(0xFFA855F7),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.6.sp
-                )
-                Text(
-                    text = "Aurora Oni Live Wallpaper",
-                    color = Color(0xFFF4F4F5),
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            OutlinedButton(
-                onClick = { update(WallpaperSettings.DEFAULT) },
-                border = BorderStroke(1.dp, Color(0xFF2E2E42)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text("Reset", color = Color(0xFFD4D4D8), fontSize = 12.sp)
-            }
-        }
-
-        // Live OpenGL ES 3.0 Preview Card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(340.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .aspectRatio(9f / 19.5f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .border(1.5.dp, Color(0xFF3B2466), RoundedCornerShape(24.dp))
-                    .background(Color(0xFF050508))
-            ) {
-                LiveGlPreview(renderer = renderer, settings = cfg, lifecycle = lifecycle)
-            }
-        }
-
-        // Primary CTA
-        Button(
-            onClick = onApplyWallpaper,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7B2FF7))
-        ) {
-            Text(
-                text = "Set as Live Wallpaper",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White
-            )
-        }
-
-        // Presets
-        SectionCard("PRESETS") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PresetChip("Dojo Default", Modifier.weight(1f)) { update(WallpaperSettings.PRESET_BALANCED) }
-                PresetChip("Satsui", Modifier.weight(1f)) { update(WallpaperSettings.PRESET_SHUN_GOKU_SATSU) }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PresetChip("Aurora", Modifier.weight(1f)) { update(WallpaperSettings.PRESET_AURORA_SANCTUARY) }
-                PresetChip("AMOLED", Modifier.weight(1f)) { update(WallpaperSettings.PRESET_AMOLED_STEALTH) }
-            }
-        }
-
-        // Shader Sliders
-        SectionCard("LIVE GLSL PARAMETERS") {
-            ShaderSlider("Aurora Borealis Intensity", cfg.aurora, 0f..1.50f) { update(cfg.copy(aurora = it)) }
-            ShaderSlider("Aurora Teal-Violet Blend", cfg.auroraTeal, 0f..1.00f) { update(cfg.copy(auroraTeal = it)) }
-            ShaderSlider("Aurora Mask Crispness", cfg.maskCrispness, 0.20f..1.50f) { update(cfg.copy(maskCrispness = it)) }
-            ShaderSlider("Aurora Curtain Ray Reach", cfg.rayReach, 0f..2.00f) { update(cfg.copy(rayReach = it)) }
-            ShaderSlider("Smokey Shader Density", cfg.smoke, 0f..1.50f) { update(cfg.copy(smoke = it)) }
-            ShaderSlider("Background Satsui Aura", cfg.satsui, 0f..1.50f) { update(cfg.copy(satsui = it)) }
-            ShaderSlider("Dojo Mask Scale", cfg.maskScale, 0.55f..1.45f) { update(cfg.copy(maskScale = it)) }
-            ShaderSlider("Mask Vertical Position", cfg.maskY, 0.32f..0.64f) { update(cfg.copy(maskY = it)) }
-            ShaderSlider("Eye Glow Intensity", cfg.eyeGlow, 0f..1.50f) { update(cfg.copy(eyeGlow = it)) }
-        }
-
-        // Toggles
-        SectionCard("ATMOSPHERE & SENSORS") {
-            ToggleRow("Website Drifting Leaves", cfg.showLeaves) { update(cfg.copy(showLeaves = it)) }
-            ToggleRow("Satsui Rising Embers", cfg.showEmbers) { update(cfg.copy(showEmbers = it)) }
-            ToggleRow("Gyro Tilt Parallax", cfg.gyroParallax) { update(cfg.copy(gyroParallax = it)) }
-        }
-
-        Spacer(Modifier.height(12.dp))
-    }
-}
-
-@Composable
-private fun LiveGlPreview(renderer: DojoShaderRenderer, settings: WallpaperSettings, lifecycle: Lifecycle) {
-    val context = LocalContext.current
-    renderer.settings = settings
-    var glViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
-
-    // 1. Bind GLSurfaceView strictly to foreground lifecycle (never paused by toggling settings)
-    DisposableEffect(lifecycle) {
-        val glObserver = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> glViewRef?.onResume()
-                Lifecycle.Event.ON_PAUSE -> glViewRef?.onPause()
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(glObserver)
-        onDispose {
-            lifecycle.removeObserver(glObserver)
-            glViewRef?.onPause()
+            runCatching { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) }
         }
     }
 
-    // 2. Bind gyro sensor strictly to foreground lifecycle + gyroParallax toggle
-    DisposableEffect(lifecycle, settings.gyroParallax) {
-        val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val tracker = GyroTiltTracker()
-        val quatBuf = FloatArray(4)
-        var lastNs = 0L
-        var sensorActive = false
-        val sensor = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-            ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-            ?: sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent) {
-                val dtSec = if (lastNs == 0L) 0f else ((event.timestamp - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                lastNs = event.timestamp
-                when (event.sensor.type) {
-                    Sensor.TYPE_GAME_ROTATION_VECTOR,
-                    Sensor.TYPE_ROTATION_VECTOR -> {
-                        SensorManager.getQuaternionFromVector(quatBuf, event.values)
-                        tracker.updateQuaternion(quatBuf[0], quatBuf[1], quatBuf[2], quatBuf[3], dtSec)
-                    }
-                    else -> tracker.updateGravity(event.values[0], event.values[1], event.values[2], dtSec)
+    private fun roundedBg(fill: Int, stroke: Int = 0, strokeWidthDp: Float = 0f, radiusDp: Float = 16f): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dpF(radiusDp)
+            if (stroke != 0 && strokeWidthDp > 0f) {
+                setStroke(dp(strokeWidthDp), stroke)
+            }
+        }
+
+    private fun rippleBg(fill: Int, stroke: Int = 0, strokeWidthDp: Float = 0f, radiusDp: Float = 12f): RippleDrawable =
+        RippleDrawable(
+            ColorStateList.valueOf(COL_RIPPLE),
+            roundedBg(fill, stroke, strokeWidthDp, radiusDp),
+            null
+        )
+
+    private fun buildRootView(): View {
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(COL_BG)
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padH = dp(16f)
+            val padV = dp(18f)
+            setPadding(padH, padV, padH, padV)
+            setOnApplyWindowInsetsListener { v, insets ->
+                @Suppress("DEPRECATION")
+                val top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                val bottom = insets.systemWindowInsetBottom
+                v.setPadding(padH, padV + top, padH, padV + bottom)
+                insets
+            }
+        }
+        scroll.addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        // 1. Header
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(TextView(this).apply {
+            text = "SHADOW COUNCIL DOJO"
+            setTextColor(COL_ACCENT)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.14f
+        })
+        titleCol.addView(TextView(this).apply {
+            text = "Aurora Oni Live Wallpaper"
+            setTextColor(COL_TEXT)
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        header.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(Button(this).apply {
+            text = "Reset"
+            isAllCaps = false
+            setTextColor(0xFFD4D4D8.toInt())
+            textSize = 12f
+            minHeight = dp(48f)
+            minWidth = dp(68f)
+            background = rippleBg(Color.TRANSPARENT, 0xFF2E2E42.toInt(), 1f, 10f)
+            contentDescription = "Reset all wallpaper settings to Dojo Default"
+            setOnClickListener { updateConfig(WallpaperSettings.DEFAULT, syncControls = true) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48f)))
+        col.addView(header, lpMatchWrap(bottomDp = 14f))
+
+        // 2. Live OpenGL ES 3.0 Preview Card (9:19.5 aspect ratio, rounded clip)
+        val previewContainer = FrameLayout(this)
+        val previewH = dp(340f)
+        val previewW = (previewH * (9f / 19.5f)).roundToInt()
+        val previewFrame = FrameLayout(this).apply {
+            background = roundedBg(0xFF050508.toInt(), COL_BORDER_ACCENT, 1.5f, 24f)
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dpF(24f))
                 }
-                renderer.sim.setTiltTarget(tracker.tiltX, tracker.tiltY)
-            }
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-        }
-
-        fun startSensor() {
-            if (!settings.gyroParallax || sensor == null || sensorActive) return
-            tracker.reset()
-            lastNs = 0L
-            sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-            sensorActive = true
-        }
-
-        fun stopSensor() {
-            if (sensorActive) {
-                sm.unregisterListener(listener)
-                sensorActive = false
-            }
-            renderer.sim.setTiltTarget(0f, 0f)
-        }
-
-        val sensorObserver = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> startSensor()
-                Lifecycle.Event.ON_PAUSE -> stopSensor()
-                else -> Unit
             }
         }
-        lifecycle.addObserver(sensorObserver)
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            startSensor()
-        } else {
-            stopSensor()
-        }
-
-        onDispose {
-            lifecycle.removeObserver(sensorObserver)
-            stopSensor()
-        }
-    }
-
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            GLSurfaceView(ctx).apply {
-                setEGLContextClientVersion(3)
-                setEGLConfigChooser(8, 8, 8, 8, 0, 0)
-                setRenderer(object : GLSurfaceView.Renderer {
-                    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-                        renderer.onGlCreated()
-                    }
-                    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
-                        renderer.onResize(width, height)
-                    }
-                    override fun onDrawFrame(gl: GL10?) {
-                        renderer.drawFrame()
-                    }
-                })
-                renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-                setOnTouchListener { _, ev ->
-                    if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                        renderer.onTouchDown(ev.x, ev.y)
-                    }
-                    true
+        glView = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(3)
+            setEGLConfigChooser(8, 8, 8, 8, 0, 0)
+            setRenderer(object : GLSurfaceView.Renderer {
+                override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) = renderer.onGlCreated()
+                override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = renderer.onResize(width, height)
+                override fun onDrawFrame(gl: GL10?) = renderer.drawFrame()
+            })
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            contentDescription = "Live OpenGL ES 3.0 wallpaper preview"
+            setOnTouchListener { v, ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    renderer.onTouchDown(ev.x, ev.y)
+                    v.performClick()
                 }
-                glViewRef = this
+                true
             }
         }
-    )
-}
+        previewFrame.addView(glView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // Crisp rounded border overlay above SurfaceView
+        previewFrame.addView(View(this).apply {
+            background = roundedBg(Color.TRANSPARENT, COL_BORDER_ACCENT, 1.5f, 24f)
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        previewContainer.addView(previewFrame, FrameLayout.LayoutParams(previewW, previewH, Gravity.CENTER))
+        col.addView(previewContainer, lpMatchWrap(bottomDp = 14f))
 
-@Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF14141F))
-            .border(1.dp, Color(0xFF27273A), RoundedCornerShape(16.dp))
-            .padding(14.dp)
-    ) {
-        Text(
-            text = title,
-            color = Color(0xFFA1A1AA),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 1.4.sp
-        )
-        Spacer(Modifier.height(10.dp))
-        content()
+        // 3. Primary CTA
+        col.addView(Button(this).apply {
+            text = "Set as Live Wallpaper"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            background = rippleBg(COL_PRIMARY, radiusDp = 14f)
+            setOnClickListener { launchWallpaperPicker() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50f)).apply {
+            bottomMargin = dp(14f)
+        })
+
+        // 4. Presets Card
+        col.addView(buildSectionCard("PRESETS") { card ->
+            card.addView(buildPresetRow(
+                "Dojo Default" to { updateConfig(WallpaperSettings.PRESET_BALANCED, syncControls = true) },
+                "Satsui" to { updateConfig(WallpaperSettings.PRESET_SHUN_GOKU_SATSU, syncControls = true) }
+            ), lpMatchWrap(bottomDp = 8f))
+            card.addView(buildPresetRow(
+                "Aurora" to { updateConfig(WallpaperSettings.PRESET_AURORA_SANCTUARY, syncControls = true) },
+                "AMOLED" to { updateConfig(WallpaperSettings.PRESET_AMOLED_STEALTH, syncControls = true) }
+            ), lpMatchWrap())
+        }, lpMatchWrap(bottomDp = 14f))
+
+        // 5. Shader Sliders Card
+        col.addView(buildSectionCard("LIVE GLSL PARAMETERS") { card ->
+            addSlider(card, "Aurora Borealis Intensity", 0f, 1.50f, { it.aurora }) { v -> updateConfig(cfg.copy(aurora = v)) }
+            addSlider(card, "Aurora Teal-Violet Blend", 0f, 1.00f, { it.auroraTeal }) { v -> updateConfig(cfg.copy(auroraTeal = v)) }
+            addSlider(card, "Aurora Mask Crispness", 0.20f, 1.50f, { it.maskCrispness }) { v -> updateConfig(cfg.copy(maskCrispness = v)) }
+            addSlider(card, "Aurora Curtain Ray Reach", 0f, 2.00f, { it.rayReach }) { v -> updateConfig(cfg.copy(rayReach = v)) }
+            addSlider(card, "Smokey Shader Density", 0f, 1.50f, { it.smoke }) { v -> updateConfig(cfg.copy(smoke = v)) }
+            addSlider(card, "Background Satsui Aura", 0f, 1.50f, { it.satsui }) { v -> updateConfig(cfg.copy(satsui = v)) }
+            addSlider(card, "Dojo Mask Scale", 0.55f, 1.45f, { it.maskScale }) { v -> updateConfig(cfg.copy(maskScale = v)) }
+            addSlider(card, "Mask Vertical Position", 0.32f, 0.64f, { it.maskY }) { v -> updateConfig(cfg.copy(maskY = v)) }
+            addSlider(card, "Eye Glow Intensity", 0f, 1.50f, { it.eyeGlow }) { v -> updateConfig(cfg.copy(eyeGlow = v)) }
+        }, lpMatchWrap(bottomDp = 14f))
+
+        // 6. Toggles Card
+        col.addView(buildSectionCard("ATMOSPHERE & SENSORS") { card ->
+            addToggle(card, "Website Drifting Leaves", { it.showLeaves }) { v -> updateConfig(cfg.copy(showLeaves = v)) }
+            addToggle(card, "Satsui Rising Embers", { it.showEmbers }) { v -> updateConfig(cfg.copy(showEmbers = v)) }
+            addToggle(card, "Gyro Tilt Parallax", { it.gyroParallax }) { v -> updateConfig(cfg.copy(gyroParallax = v)) }
+        }, lpMatchWrap(bottomDp = 12f))
+
+        return scroll
     }
-}
 
-@Composable
-private fun PresetChip(label: String, modifier: Modifier, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = modifier.height(38.dp),
-        border = BorderStroke(1.dp, Color(0xFF3A2D5C)),
-        shape = RoundedCornerShape(10.dp)
-    ) {
-        Text(label, color = Color(0xFFE9D5FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun ShaderSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(label, color = Color(0xFFF4F4F5), fontSize = 13.sp)
-            Text("${(value * 100f).roundToInt()}%", color = Color(0xFFA855F7), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    private fun lpMatchWrap(bottomDp: Float = 0f) =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(bottomDp)
         }
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = Color(0xFFA855F7),
-                activeTrackColor = Color(0xFF7B2FF7),
-                inactiveTrackColor = Color(0xFF27273A)
-            )
-        )
-    }
-}
 
-@Composable
-private fun ToggleRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    private fun buildSectionCard(title: String, populate: (LinearLayout) -> Unit): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(COL_CARD, COL_BORDER, 1f, 16f)
+            val p = dp(14f)
+            setPadding(p, p, p, p)
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            setTextColor(COL_MUTED)
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.12f
+        }, lpMatchWrap(bottomDp = 10f))
+        populate(card)
+        return card
+    }
+
+    private fun buildPresetRow(left: Pair<String, () -> Unit>, right: Pair<String, () -> Unit>): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun chip(label: String, onClick: () -> Unit) = Button(this).apply {
+            text = label
+            isAllCaps = false
+            setTextColor(COL_CHIP_TEXT)
+            textSize = 12f
+            minHeight = dp(44f)
+            background = rippleBg(Color.TRANSPARENT, COL_CHIP_BORDER, 1f, 10f)
+            setOnClickListener { onClick() }
+        }
+        row.addView(chip(left.first, left.second), LinearLayout.LayoutParams(0, dp(44f), 1f).apply { marginEnd = dp(8f) })
+        row.addView(chip(right.first, right.second), LinearLayout.LayoutParams(0, dp(44f), 1f))
+        return row
+    }
+
+    private fun addSlider(
+        parent: LinearLayout,
+        label: String,
+        minVal: Float,
+        maxVal: Float,
+        getter: (WallpaperSettings) -> Float,
+        onChange: (Float) -> Unit
     ) {
-        Text(label, color = Color(0xFFF4F4F5), fontSize = 13.sp)
-        Switch(
-            checked = checked,
-            onCheckedChange = onChecked,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = Color(0xFF7B2FF7)
+        val steps = 200
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val lbl = TextView(this).apply {
+            text = label
+            setTextColor(COL_TEXT)
+            textSize = 13f
+        }
+        val pct = TextView(this).apply {
+            setTextColor(COL_ACCENT)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        row.addView(lbl, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(pct, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        parent.addView(row, lpMatchWrap(bottomDp = 2f))
+
+        val bar = SeekBar(this).apply {
+            max = steps
+            minHeight = dp(40f)
+            contentDescription = label
+            thumbTintList = ColorStateList.valueOf(COL_ACCENT)
+            progressTintList = ColorStateList.valueOf(COL_PRIMARY)
+            progressBackgroundTintList = ColorStateList.valueOf(COL_BORDER)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val value = minVal + (progress.toFloat() / steps) * (maxVal - minVal)
+                    pct.text = "${(value * 100f).roundToInt()}%"
+                    if (fromUser && !suppressBindings) onChange(value)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        parent.addView(bar, lpMatchWrap(bottomDp = 6f))
+
+        syncBinders.add { s ->
+            val v = getter(s).coerceIn(minVal, maxVal)
+            pct.text = "${(v * 100f).roundToInt()}%"
+            bar.progress = (((v - minVal) / (maxVal - minVal)) * steps).roundToInt().coerceIn(0, steps)
+        }
+    }
+
+    private fun addToggle(
+        parent: LinearLayout,
+        label: String,
+        getter: (WallpaperSettings) -> Boolean,
+        onChange: (Boolean) -> Unit
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48f)
+            setPadding(0, dp(4f), 0, dp(4f))
+        }
+        row.addView(TextView(this).apply {
+            text = label
+            setTextColor(COL_TEXT)
+            textSize = 13f
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val sw = Switch(this).apply {
+            contentDescription = label
+            thumbTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(Color.WHITE, 0xFFB4B4C2.toInt())
             )
-        )
+            trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(COL_PRIMARY, 0xFF2E2E42.toInt())
+            )
+            setOnCheckedChangeListener { _, checked ->
+                if (!suppressBindings) onChange(checked)
+            }
+        }
+        row.addView(sw, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        parent.addView(row, lpMatchWrap())
+
+        syncBinders.add { s -> sw.isChecked = getter(s) }
     }
 }

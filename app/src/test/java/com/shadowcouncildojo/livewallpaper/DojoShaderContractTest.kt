@@ -63,9 +63,32 @@ class DojoShaderContractTest {
         assertTrue("Missing openBehindSil early-out guard", frag.contains("openBehindSil > 0.002"))
         // Hardware-bilinear RG8 noise LUT must back vnoise/vnoise2
         assertTrue("Missing hardware-bilinear uNoise LUT lookup", frag.contains("textureLod(uNoise,"))
-        // Aurora mask ray march must exit early when sy >= 1.0 and must not invoke vnoise inside the ray loop
+        // Aurora mask ray march must jump past empty sky (iStart) and exit early when sy >= 1.0
+        assertTrue("Missing iStart ray-march jump", frag.contains("int iStart ="))
         assertTrue("Missing early-break on sy >= 1.0 in ray march", frag.contains("if (sy >= 1.0) break;"))
+        // Aurora curtain loop must pre-reject pixels analytically below curtain band
+        assertTrue("Missing aurora pre-reject guard", frag.contains("if (p.y < baseH - 0.24) continue;"))
         // Leaf AABB cull must reject off-leaf pixels before cos/sin/texture
         assertTrue("Missing leaf AABB reject", frag.contains("if (abs(rel.x) > sz * 0.75 || abs(rel.y) > sz * 0.75) continue;"))
+    }
+
+    @Test
+    fun manifestAndBuildEnforceSecurityAndZeroRuntimeDependencyInvariants() {
+        val manifest = listOf(File("src/main/AndroidManifest.xml"), File("app/src/main/AndroidManifest.xml"))
+            .first { it.exists() }.readText(Charsets.UTF_8)
+        val gradle = listOf(File("build.gradle.kts"), File("app/build.gradle.kts"))
+            .first { it.exists() && it.readText().contains("applicationId") }.readText(Charsets.UTF_8)
+
+        // Zero dangerous or normal permissions requested
+        assertFalse("App must not declare any <uses-permission>", manifest.contains("<uses-permission"))
+        // Hardened Android manifest flags (OWASP MASVS)
+        assertTrue("allowBackup must be false", manifest.contains("android:allowBackup=\"false\""))
+        assertTrue("usesCleartextTraffic must be false", manifest.contains("android:usesCleartextTraffic=\"false\""))
+        assertTrue("WallpaperService must require BIND_WALLPAPER", manifest.contains("android:permission=\"android.permission.BIND_WALLPAPER\""))
+        // Zero third-party runtime dependencies + hardened APK packaging
+        assertFalse("Zero third-party implementation() runtime deps allowed", Regex("""\bimplementation\s*\(""").containsMatchIn(gradle))
+        assertTrue("Legacy v1 JAR signing must stay disabled for minSdk 26+", gradle.contains("enableV1Signing = false"))
+        assertTrue("Play dependenciesInfo block must be excluded", gradle.contains("includeInApk = false"))
+        assertTrue("VCS metadata leak must be disabled", gradle.contains("vcsInfo"))
     }
 }
