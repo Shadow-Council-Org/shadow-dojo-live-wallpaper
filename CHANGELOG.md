@@ -2,6 +2,18 @@
 
 All notable changes to **Shadow Council Dojo — Aurora Oni Live Wallpaper** are documented in this file.
 
+## [1.3.0] - 2026-12-16
+
+### Added — Production & Google Play 2026 Hardening
+- **Android 16 (`compileSdk = 36`, `targetSdk = 36`) & Signed Play Store `.aab`:** Upgraded to AGP `8.9.1`, SHA-256 pinned Gradle `8.11.1`, `16 KB` page-aligned APK + signed Android App Bundle (`bundleRelease`), and Android 15/16 forced edge-to-edge 4-edge `WindowInsets.Type.systemBars() | displayCutout()` padding with dark-surface system bar appearance.
+- **Zero-Warning Lint Gate (`warningsAsErrors = true`):** Achieved `No issues found.` (`0` errors, `0` warnings) across `lintDebug` and `lintVitalRelease`; externalized 100% of UI strings to `strings.xml`, relocated adaptive icon to `mipmap-anydpi/` and wallpaper thumbnail to `drawable-nodpi/`.
+- **WCAG 2.1 AAA Touch Targets & Zero-Overlap Layout:** Centered `Lock Guide` (`44dp`) directly beneath the preview card (eliminating `720p` `360dp` edge collision), sized all `Switch` toggles to `48dp` with full-row click toggle, and raised FPS pills to `44dp`.
+- **Full 20-Target Hardware, Multi-GPU, Breaking-Point & R8 Production Gate Suite:** Added `DojoBreakingPointStressTest` (6-ramp `540p→8K` resolution cliff, `1×→64×` overdraw, 240f soak, 25-cycle EGL churn `<46 KB` delta, 300f adversarial fuzz, `184 MB` OOM recovery), `DojoMainActivityUiTest` (interactive UI, WCAG a11y, zero-overlap, tapjacking, recreation), and `./gradlew verifyProductionRelease` (signed `.apk` + `.aab` audit, R8 live verification, `ac off` Battery Saver `30 fps`, thermal `30 fps`, Direct Boot `user_de`, and `0`-tick `5 s` screen-off zero-burn CPU verification).
+
+### Fixed
+- **SwiftShader 4.0 / ANGLE / PowerVR Blank-Frame Driver Bug:** Replaced attributeless `gl_VertexID` fullscreen draw in `dojo_vert.glsl` / `DojoShaderRenderer.kt` with an explicit 24-byte `layout(location = 0) in vec2 aPos` static VBO (`DojoShaderContractTest` guarded; verified vibrant non-black output across `host`, `swangle`, `swiftshader`, and `lavapipe`).
+- **`GLSurfaceView` Context Recreation `0x501` Warning:** Added `onGlCreated(contextRecreated = true)` so fresh EGL contexts zero stale handles without calling `glDelete*`.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added — Flagship Android System Parity
