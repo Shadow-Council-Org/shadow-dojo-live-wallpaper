@@ -2,6 +2,18 @@
 
 All notable changes to **Shadow Council Dojo — Aurora Oni Live Wallpaper** are documented in this file.
 
+## [1.1.0] - 2026-12-15
+
+### Performance
+- **6.49× faster default GPU shader** (`2.2067 ms` -> `0.3400 ms` at `1080×2404`, `-84.6%`; Satsui `3.91×` faster): replaced procedural 4-hash `vnoise` with a `128 KB` L2-resident `256×256` `RG8` hardware-bilinear `uNoise` LUT, added early-out guards (`uSatsui`, `openBehindSil`, `skyOpen`, aurora `baseH - 0.24`, leaf AABB, and bit-exact `iStart` ray-march sky jump), hoisted loop invariants, and moved color grading to `mediump`.
+- **Zero-dependency native Material Dark UI (`-69.0%` APK, `-96.8%` DEX, `-73.1%` managed heap):** replaced Jetpack Compose, Material 3, AndroidX, Coroutines, and 4 native `.so` libraries with pure `android.app.Activity` Views (`395.6 KB` signed APK, `46.8 KB` `classes.dex`, `3.65 MB` Dalvik heap).
+- **Zero per-frame Binder IPC & zero sensor heap churn:** cached `PowerManager.isPowerSaveMode` via `BroadcastReceiver`, added `Surface.setFrameRate(60f/30f)` LTPO ARR pacing with `eglSwapInterval(1)` and drift-free deadline loop, disabled unused EGL depth/stencil/MSAA buffers (`~10 MB` tile/VRAM saved), reused one direct staging `ByteBuffer` across texture uploads, removed `Pair` boxing in `50 Hz` `GyroTiltTracker`, and bound preview `GLSurfaceView` + gyro strictly to `ON_RESUME`/`ON_PAUSE`.
+
+### Security
+- Enforced `android:allowBackup="false"`, `android:fullBackupContent="false"`, Android 12+ `android:dataExtractionRules` (excluding both `<cloud-backup>` and `<device-transfer>`), `android:usesCleartextTraffic="false"`, and `filterTouchesWhenObscured = true` (CWE-1021 tapjacking defense) with `0` requested Android permissions.
+- Disabled legacy v1 JAR signing (pure APK Signature Scheme v2 + v3 RSA-4096), excluded Play `dependenciesInfo` and VCS metadata (`vcsInfo.include = false`), tightened R8 rules, and added non-finite touch-surge guards.
+- Pinned `distributionSha256Sum` in `gradle-wrapper.properties`, added `gradle/actions/wrapper-validation`, pinned all GitHub Actions to immutable Node-24 commit SHAs with `permissions: {}` and `persist-credentials: false`, and added automated security invariant unit tests (`23/23` total).
+
 ## [1.0.0] - 2026-12-15
 
 ### Added
