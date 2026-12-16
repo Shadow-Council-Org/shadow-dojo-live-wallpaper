@@ -106,6 +106,7 @@ class DojoWallpaperService : WallpaperService() {
             val fps = effectiveTargetFps()
             renderLoop?.setTargetFps(fps)
             applySurfaceFrameRateHint(surfaceHolder, fps.toFloat())
+            Log.i(TAG, "Frame pacing updated: targetFps=$fps powerSave=$powerSaveMode thermalThrottled=$thermalThrottled")
         }
 
         private fun applySurfaceFrameRateHint(holder: SurfaceHolder?, targetFps: Float) {
@@ -155,6 +156,7 @@ class DojoWallpaperService : WallpaperService() {
                         val fps = effectiveTargetFps()
                         renderLoop?.setTargetFps(fps)
                         applySurfaceFrameRateHint(this.surfaceHolder, fps.toFloat())
+                        Log.i(TAG, "Frame pacing updated: targetFps=$fps powerSave=$powerSaveMode thermalThrottled=$thermalThrottled status=$status")
                     }
                 }
                 runCatching { powerManager.addThermalStatusListener(listener) }
@@ -197,6 +199,7 @@ class DojoWallpaperService : WallpaperService() {
                 tiltTracker.reset()
             }
             renderLoop?.resize(width, height)
+            Log.i(TAG, "Surface resized: ${width}x${height} rot=$displayRotation")
         }
 
         override fun onVisibilityChanged(visible: Boolean) {

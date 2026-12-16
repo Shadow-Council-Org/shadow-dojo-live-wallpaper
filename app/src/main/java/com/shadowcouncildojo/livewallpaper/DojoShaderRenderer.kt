@@ -26,6 +26,7 @@ class DojoShaderRenderer(private val context: Context) {
 
     private var program = 0
     private var vao = 0
+    private var vbo = 0
     private val textures = IntArray(4)
     private var width = 1
     private var height = 1
@@ -56,8 +57,16 @@ class DojoShaderRenderer(private val context: Context) {
     private var uShowEmbers = -1
     private var uAmoled = -1
 
-    fun onGlCreated() {
-        release()
+    fun onGlCreated(contextRecreated: Boolean = false) {
+        if (contextRecreated) {
+            initialized = false
+            program = 0
+            vao = 0
+            vbo = 0
+            textures.fill(0)
+        } else {
+            release()
+        }
         val vertSrc = readRawText(R.raw.dojo_vert)
         val fragSrc = readRawText(R.raw.dojo_frag)
 
@@ -82,6 +91,21 @@ class DojoShaderRenderer(private val context: Context) {
         val vaos = IntArray(1)
         GLES30.glGenVertexArrays(1, vaos, 0)
         vao = vaos[0]
+        GLES30.glBindVertexArray(vao)
+
+        // Explicit 24-byte fullscreen-triangle VBO ensures universal ES 3.0 compliance
+        // across drivers that ignore attributeless gl_VertexID draws (e.g., SwiftShader/ANGLE/PowerVR).
+        val vbos = IntArray(1)
+        GLES30.glGenBuffers(1, vbos, 0)
+        vbo = vbos[0]
+        val triData = ByteBuffer.allocateDirect(6 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+            put(floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f))
+            position(0)
+        }
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 6 * 4, triData, GLES30.GL_STATIC_DRAW)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 2 * 4, 0)
 
         GLES30.glUseProgram(program)
         uRes = GLES30.glGetUniformLocation(program, "uRes")
@@ -219,6 +243,10 @@ class DojoShaderRenderer(private val context: Context) {
         if (vao != 0) {
             GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
             vao = 0
+        }
+        if (vbo != 0) {
+            GLES30.glDeleteBuffers(1, intArrayOf(vbo), 0)
+            vbo = 0
         }
         if (textures[0] != 0) {
             GLES30.glDeleteTextures(textures.size, textures, 0)

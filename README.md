@@ -41,12 +41,17 @@ Native Android OpenGL ES 3.0 Live Wallpaper combining the official Shadow Counci
 # Run on-device OpenGL ES 3.0 + Direct Boot + EGL recovery benchmark on any connected device
 ./gradlew connectedDebugAndroidTest
 
-# Provision and benchmark across ALL 11 supported Android emulators (API 26..36, phones/tablet/foldable)
+# Provision and benchmark across ALL 20 supported Android emulator hardware & GPU targets (API 26..36,
+# low-RAM small phone, flip, rollable, resizable, tablet, desktop freeform, 16KB page-size, and
+# host / swangle / swiftshader / lavapipe GPU backends + 6-ramp breaking-point stress suite)
 ./gradlew provisionBenchmarkEmulators
 ./gradlew benchmarkEmulatorMatrix
 
+# Run only the hardware-expansion, multi-GPU, live virtual-hardware & breaking-point suite
+./gradlew benchmarkHardwareExpansion
+
 # Optional: benchmark a subset of devices
-./gradlew benchmarkEmulatorMatrix -PbenchmarkDevices=api26_pixel2,api35_fold,api36_pixel9proxl
+./gradlew benchmarkEmulatorMatrix -PbenchmarkDevices=api26_pixel2,hw_ps16k_flagship,gpu_swangle_api34
 
 # Build debug APK
 ./gradlew assembleDebug

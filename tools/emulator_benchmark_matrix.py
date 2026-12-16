@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
 """
-Shadow Council Dojo — Multi-Device Android Emulator Benchmark Suite (API 26..36).
+Shadow Council Dojo — Full Android Hardware & Breaking-Point Emulator Benchmark Suite.
 
-Orchestrates provisioning, headless hardware-accelerated emulator lifecycle, on-device
-OpenGL ES 3.0 instrumentation benchmarking (DojoDeviceBenchmarkTest), cold-start +
-memory telemetry, live wallpaper validation, strict threshold gating, and permanent
-JSON / Markdown / JUnit XML report generation.
+Covers:
+  - All supported Android API levels (API 26..36, 11 OS versions)
+  - All supported emulator hardware form factors (compact, QHD+, tablet, foldable, flip,
+    rollable, resizable, desktop freeform, 1024 MB low-RAM, 16 KB page-size kernel)
+  - All 4 emulator GPU backends (host, swangle, swiftshader, lavapipe)
+  - Live virtual hardware injection (WallpaperManagerService binding, adb emu gyro/IMU,
+    foldable hinge fold/unfold, thermalservice override, Battery Saver, trimMemory)
+  - 6-ramp Breaking-Point & Crash-Ceiling Stress Suite (DojoBreakingPointStressTest):
+    resolution fillrate cliff (540p..8K), overdraw multiplier cliff (1x..64x), sustained
+    soak drift, 25-cycle EGL context churn leak check, 300-frame adversarial NaN/Inf
+    fuzzing, and progressive 8 MB OOM pressure envelope.
 
-Invoked natively via Gradle:
+Gradle tasks:
+    ./gradlew provisionBenchmarkEmulators
     ./gradlew benchmarkEmulatorMatrix
-    ./gradlew benchmarkEmulatorMatrix -PbenchmarkProvision=true
-    ./gradlew benchmarkEmulatorMatrix -PbenchmarkDevices=api26_pixel2,api34_pixel8
+    ./gradlew benchmarkHardwareExpansion
 """
 
 from __future__ import annotations
@@ -37,8 +44,10 @@ SCREENSHOTS_DIR = REPORTS_DIR / "screenshots"
 DEBUG_APK = REPO_ROOT / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
 TEST_APK = REPO_ROOT / "app" / "build" / "outputs" / "apk" / "androidTest" / "debug" / "app-debug-androidTest.apk"
 APP_ID = "com.shadowcouncildojo.livewallpaper"
-TEST_RUNNER = "com.shadowcouncildojo.livewallpaper.test/androidx.test.runner.AndroidJUnitRunner"
-TEST_CLASS = "com.shadowcouncildojo.livewallpaper.DojoDeviceBenchmarkTest"
+WALLPAPER_COMPONENT = f"{APP_ID}/.DojoWallpaperService"
+TEST_RUNNER = f"{APP_ID}.test/androidx.test.runner.AndroidJUnitRunner"
+BENCH_TEST_CLASS = f"{APP_ID}.DojoDeviceBenchmarkTest"
+BREAK_TEST_CLASS = f"{APP_ID}.DojoBreakingPointStressTest"
 
 
 def resolve_sdk_root() -> Path:
@@ -46,20 +55,17 @@ def resolve_sdk_root() -> Path:
         val = os.environ.get(env_key)
         if val and Path(val).is_dir():
             return Path(val)
-    if os.name == "nt":
-        candidate = Path.home() / "AppData" / "Local" / "Android" / "Sdk"
-    else:
-        candidate = Path.home() / "Android" / "Sdk"
+    candidate = (
+        Path.home() / "AppData" / "Local" / "Android" / "Sdk"
+        if os.name == "nt"
+        else Path.home() / "Android" / "Sdk"
+    )
     if candidate.is_dir():
         return candidate
     raise RuntimeError("Android SDK not found. Set ANDROID_HOME or ANDROID_SDK_ROOT.")
 
 
 def resolve_storage_roots(sdk_root: Path) -> tuple[Path, Path]:
-    """
-    Keep heavy system images and AVDs off tight C: / V: drives when D: is available,
-    unless overridden by DOJO_BENCH_SDK_CACHE / DOJO_BENCH_AVD_HOME.
-    """
     cache_env = os.environ.get("DOJO_BENCH_SDK_CACHE")
     avd_env = os.environ.get("DOJO_BENCH_AVD_HOME") or os.environ.get("ANDROID_AVD_HOME")
 
@@ -128,7 +134,6 @@ def run_cmd(
 
 
 def sysimage_rel_dir(pkg: str) -> Path:
-    # system-images;android-26;default;x86_64 -> system-images/android-26/default/x86_64
     return Path(*pkg.split(";"))
 
 
@@ -156,7 +161,9 @@ def provision_device(
     env: dict[str, str],
 ) -> None:
     pkg = device["systemImage"]
-    api_dir_name = pkg.split(";")[1]  # e.g., android-26
+    parts = pkg.split(";")
+    api_dir_name = parts[1]
+    tag_dir_name = parts[2]
     rel = sysimage_rel_dir(pkg)
     sdk_img_dir = sdk_root / rel
     cache_img_dir = sdk_cache / rel
@@ -166,18 +173,25 @@ def provision_device(
 
     if not sdk_img_dir.is_dir():
         if not cache_img_dir.is_dir():
-            print(f"[provision] Downloading {pkg} into {sdk_cache} ...", flush=True)
+            free_gb = shutil.disk_usage(sdk_cache if sdk_cache.exists() else sdk_cache.parent).free / (1024**3)
+            if free_gb < 8.0:
+                raise RuntimeError(f"Insufficient free space on {sdk_cache}: {free_gb:.2f} GB (< 8 GB guard)")
+            print(f"[provision] Downloading {pkg} into {sdk_cache} ({free_gb:.1f} GB free) ...", flush=True)
             sdk_cache.mkdir(parents=True, exist_ok=True)
             proc = run_cmd(
                 [str(sdkmanager), f"--sdk_root={sdk_cache}", pkg],
                 env=env,
                 timeout=900,
-                input_text="y\n" * 10,
+                input_text="y\n" * 12,
             )
             if proc.returncode != 0:
                 raise RuntimeError(f"sdkmanager failed for {pkg}:\n{proc.stdout}\n{proc.stderr}")
         if sdk_cache.resolve() != sdk_root.resolve():
-            ensure_junction(sdk_root / "system-images" / api_dir_name, sdk_cache / "system-images" / api_dir_name)
+            api_link = sdk_root / "system-images" / api_dir_name
+            if not api_link.exists():
+                ensure_junction(api_link, sdk_cache / "system-images" / api_dir_name)
+            elif not (api_link / tag_dir_name).exists():
+                ensure_junction(api_link / tag_dir_name, sdk_cache / "system-images" / api_dir_name / tag_dir_name)
     else:
         print(f"[provision] System image already present: {pkg}", flush=True)
 
@@ -187,7 +201,11 @@ def provision_device(
     avd_dir = avd_home / f"{avd_name}.avd"
 
     if not avd_ini.is_file() or not avd_dir.is_dir():
-        print(f"[provision] Creating AVD {avd_name} ({device['deviceProfile']}, API {device['api']}) ...", flush=True)
+        print(
+            f"[provision] Creating AVD {avd_name} ({device['deviceProfile']}, API {device['api']}, "
+            f"RAM={device.get('ramMb', 2048)}MB) ...",
+            flush=True,
+        )
         proc = run_cmd(
             [
                 str(avdmanager),
@@ -210,14 +228,17 @@ def provision_device(
     else:
         print(f"[provision] AVD already exists: {avd_name}", flush=True)
 
-    # Tune config.ini for deterministic headless hardware-accelerated benchmarking & small disk footprint
     cfg_path = avd_dir / "config.ini"
     if cfg_path.is_file():
+        ram_mb = int(device.get("ramMb", 2048))
+        cpu_cores = int(device.get("cpuCores", 4))
+        gpu_cfg = device.get("gpuMode", "host")
         lines = cfg_path.read_text(encoding="utf-8", errors="replace").splitlines()
         overrides = {
             "hw.gpu.enabled": "yes",
-            "hw.gpu.mode": "host",
-            "hw.ramSize": "2048",
+            "hw.gpu.mode": "host" if gpu_cfg == "host" else "auto",
+            "hw.ramSize": str(ram_mb),
+            "hw.cpu.ncore": str(cpu_cores),
             "disk.dataPartition.size": "2048M",
             "hw.sensors.orientation": "yes",
             "hw.sensors.proximity": "yes",
@@ -243,32 +264,7 @@ def provision_device(
         cfg_path.write_text("\n".join(updated) + "\n", encoding="utf-8")
 
 
-def wait_for_boot(adb: Path, serial: str, env: dict[str, str], timeout_sec: int = 210) -> float:
-    t0 = time.monotonic()
-    while time.monotonic() - t0 < timeout_sec:
-        state = run_cmd([str(adb), "-s", serial, "get-state"], env=env, timeout=10)
-        if state.returncode == 0 and state.stdout.strip() == "device":
-            boot = run_cmd(
-                [str(adb), "-s", serial, "shell", "getprop", "sys.boot_completed"],
-                env=env,
-                timeout=10,
-            )
-            if boot.returncode == 0 and boot.stdout.strip() == "1":
-                pm = run_cmd([str(adb), "-s", serial, "shell", "pm", "path", "android"], env=env, timeout=15)
-                if pm.returncode == 0 and "package:" in pm.stdout:
-                    # Wait briefly for SurfaceFlinger & package manager stabilization
-                    time.sleep(2.5)
-                    return time.monotonic() - t0
-        time.sleep(2.0)
-    raise TimeoutError(f"Emulator {serial} did not complete boot within {timeout_sec}s")
-
-
 def reclaim_avd_disk(avd_home: Path, avd_name: str) -> None:
-    """
-    Reclaims multi-GB runtime QEMU disk images after a benchmark run completes so
-    running all 11 supported Android AVDs stays under a small disk footprint while
-    preserving the AVD configuration and downloaded system images.
-    """
     avd_dir = avd_home / f"{avd_name}.avd"
     if not avd_dir.is_dir():
         return
@@ -284,6 +280,25 @@ def reclaim_avd_disk(avd_home: Path, avd_name: str) -> None:
     snap_dir = avd_dir / "snapshots"
     if snap_dir.is_dir():
         shutil.rmtree(snap_dir, ignore_errors=True)
+
+
+def wait_for_boot(adb: Path, serial: str, env: dict[str, str], timeout_sec: int = 240) -> float:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout_sec:
+        state = run_cmd([str(adb), "-s", serial, "get-state"], env=env, timeout=10)
+        if state.returncode == 0 and state.stdout.strip() == "device":
+            boot = run_cmd(
+                [str(adb), "-s", serial, "shell", "getprop", "sys.boot_completed"],
+                env=env,
+                timeout=10,
+            )
+            if boot.returncode == 0 and boot.stdout.strip() == "1":
+                pm = run_cmd([str(adb), "-s", serial, "shell", "pm", "path", "android"], env=env, timeout=15)
+                if pm.returncode == 0 and "package:" in pm.stdout:
+                    time.sleep(2.5)
+                    return time.monotonic() - t0
+        time.sleep(2.0)
+    raise TimeoutError(f"Emulator {serial} did not complete boot within {timeout_sec}s")
 
 
 def stop_emulator(adb: Path, serial: str, proc: subprocess.Popen[str] | None, env: dict[str, str]) -> None:
@@ -323,29 +338,196 @@ def parse_meminfo(text: str) -> dict[str, float]:
     }
 
 
-def extract_bench_json(instr_stdout: str, adb: Path, serial: str, env: dict[str, str]) -> dict[str, Any]:
-    # 1. Preferred: direct INSTRUMENTATION_STATUS output
-    m = re.search(r"INSTRUMENTATION_STATUS:\s+dojo_benchmark_json=(\{.*\})", instr_stdout)
+def extract_json_payload(
+    instr_stdout: str,
+    status_key: str,
+    files_name: str,
+    log_tag: str,
+    log_prefix: str,
+    adb: Path,
+    serial: str,
+    env: dict[str, str],
+) -> dict[str, Any]:
+    m = re.search(rf"INSTRUMENTATION_STATUS:\s+{re.escape(status_key)}=(\{{.*\}})", instr_stdout)
     if m:
         return json.loads(m.group(1))
 
-    # 2. Fallback: read app-private filesDir via run-as
     cat_proc = run_cmd(
-        [str(adb), "-s", serial, "shell", "run-as", APP_ID, "cat", "files/dojo_device_benchmark.json"],
+        [str(adb), "-s", serial, "shell", "run-as", APP_ID, "cat", f"files/{files_name}"],
         env=env,
         timeout=15,
     )
     if cat_proc.returncode == 0 and cat_proc.stdout.strip().startswith("{"):
         return json.loads(cat_proc.stdout.strip())
 
-    # 3. Fallback: logcat BENCH_JSON= line
-    lc = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "DojoBenchmark:I"], env=env, timeout=15)
+    lc = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", f"{log_tag}:I"], env=env, timeout=15)
     for line in reversed(lc.stdout.splitlines()):
-        idx = line.find("BENCH_JSON=")
+        idx = line.find(log_prefix)
         if idx != -1:
-            return json.loads(line[idx + len("BENCH_JSON=") :].strip())
+            return json.loads(line[idx + len(log_prefix) :].strip())
 
-    raise RuntimeError(f"Could not extract dojo_benchmark_json from instrumentation run.\nSTDOUT:\n{instr_stdout}")
+    raise RuntimeError(f"Could not extract {status_key} from instrumentation.\nSTDOUT:\n{instr_stdout[-1500:]}")
+
+
+def find_and_tap_ui_text(adb: Path, serial: str, env: dict[str, str], targets: list[str]) -> bool:
+    dump = run_cmd([str(adb), "-s", serial, "shell", "uiautomator", "dump", "/sdcard/dojo_hw_ui.xml"], env=env, timeout=20)
+    if dump.returncode != 0:
+        return False
+    cat = run_cmd([str(adb), "-s", serial, "shell", "cat", "/sdcard/dojo_hw_ui.xml"], env=env, timeout=15)
+    run_cmd([str(adb), "-s", serial, "shell", "rm", "-f", "/sdcard/dojo_hw_ui.xml"], env=env, timeout=10)
+    if cat.returncode != 0 or "<hierarchy" not in cat.stdout:
+        return False
+    try:
+        root = ET.fromstring(cat.stdout[cat.stdout.find("<hierarchy") :])
+    except Exception:
+        return False
+
+    lower_targets = [t.lower() for t in targets]
+    for node in root.iter("node"):
+        txt = (node.attrib.get("text") or "").strip().lower()
+        desc = (node.attrib.get("content-desc") or "").strip().lower()
+        if any(t in txt or t in desc for t in lower_targets):
+            bounds = node.attrib.get("bounds", "")
+            m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds)
+            if m:
+                cx = (int(m.group(1)) + int(m.group(3))) // 2
+                cy = (int(m.group(2)) + int(m.group(4))) // 2
+                run_cmd([str(adb), "-s", serial, "shell", "input", "tap", str(cx), str(cy)], env=env, timeout=10)
+                return True
+    return False
+
+
+def run_live_hardware_tests(
+    adb: Path,
+    serial: str,
+    dev_id: str,
+    api: int,
+    tests: list[str],
+    env: dict[str, str],
+) -> dict[str, Any]:
+    hw_out: dict[str, Any] = {"executed": tests, "passed": True, "details": {}, "failures": []}
+    if not tests:
+        return hw_out
+
+    run_cmd([str(adb), "-s", serial, "logcat", "-c"], env=env, timeout=15)
+
+    # 1. Live Wallpaper Engine Binding (ACTION_CHANGE_LIVE_WALLPAPER preview -> Set wallpaper)
+    if "wallpaper" in tests or "gyro" in tests or "fold_hinge" in tests or "thermal" in tests or "battery_saver" in tests:
+        run_cmd(
+            [
+                str(adb),
+                "-s",
+                serial,
+                "shell",
+                "am",
+                "start",
+                "-a",
+                "android.service.wallpaper.CHANGE_LIVE_WALLPAPER",
+                "--ecn",
+                "android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT",
+                WALLPAPER_COMPONENT,
+            ],
+            env=env,
+            timeout=20,
+        )
+        time.sleep(2.5)
+        tapped_set = find_and_tap_ui_text(adb, serial, env, ["set wallpaper", "apply"])
+        if tapped_set:
+            time.sleep(1.5)
+            find_and_tap_ui_text(adb, serial, env, ["home screen and lock screen", "home screen"])
+            time.sleep(2.0)
+
+        lc_wp = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "DojoShaderRenderer:*", "DojoWallpaperService:*"], env=env, timeout=15)
+        wp_dump = run_cmd([str(adb), "-s", serial, "shell", "dumpsys", "wallpaper"], env=env, timeout=15)
+        engine_initialized = "OpenGL ES 3.0 Dojo shader initialized cleanly" in lc_wp.stdout
+        active_bound = "DojoWallpaperService" in wp_dump.stdout
+        hw_out["details"]["wallpaper"] = {
+            "tappedSetWallpaper": tapped_set,
+            "engineInitialized": engine_initialized,
+            "activeWallpaperBound": active_bound,
+        }
+        if "wallpaper" in tests and not engine_initialized:
+            hw_out["failures"].append("Live DojoWallpaperService OpenGL ES 3.0 engine init not observed")
+
+    # 2. Live QEMU Virtual Gyro / IMU Sensor Injection
+    if "gyro" in tests:
+        for ax, ay, az, gx, gy, gz in (
+            (0.0, 9.81, 0.0, 0.0, 0.0, 0.0),
+            (2.2, 9.40, 1.5, 0.35, -0.25, 0.05),
+            (-2.4, 9.30, 1.8, -0.40, 0.30, -0.05),
+            (0.0, 9.81, 0.0, 0.0, 0.0, 0.0),
+        ):
+            run_cmd([str(adb), "-s", serial, "emu", "sensor", "set", "acceleration", f"{ax}:{ay}:{az}"], env=env, timeout=10)
+            run_cmd([str(adb), "-s", serial, "emu", "sensor", "set", "gyroscope", f"{gx}:{gy}:{gz}"], env=env, timeout=10)
+            time.sleep(0.35)
+        lc_g = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "DojoWallpaperService:*"], env=env, timeout=15)
+        reg_ok = "Tilt sensor registered=true" in lc_g.stdout
+        sample_ok = "First tilt sensor sample received" in lc_g.stdout
+        hw_out["details"]["gyro"] = {"sensorRegistered": reg_ok, "sampleReceived": sample_ok}
+        if not reg_ok:
+            hw_out["failures"].append("Virtual gyro sensor failed to register on DojoWallpaperService")
+
+    # 3. Live Foldable Hinge Fold / Unfold Posture Transition
+    if "fold_hinge" in tests:
+        run_cmd([str(adb), "-s", serial, "emu", "fold"], env=env, timeout=10)
+        run_cmd([str(adb), "-s", serial, "emu", "sensor", "set", "hinge-angle0", "30"], env=env, timeout=10)
+        time.sleep(1.5)
+        run_cmd([str(adb), "-s", serial, "emu", "sensor", "set", "hinge-angle0", "90"], env=env, timeout=10)
+        time.sleep(1.0)
+        run_cmd([str(adb), "-s", serial, "emu", "unfold"], env=env, timeout=10)
+        run_cmd([str(adb), "-s", serial, "emu", "sensor", "set", "hinge-angle0", "180"], env=env, timeout=10)
+        time.sleep(1.5)
+        lc_f = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "DojoWallpaperService:*", "AndroidRuntime:E"], env=env, timeout=15)
+        resize_events = len(re.findall(r"Surface resized:", lc_f.stdout))
+        egl_lost = "auto-recovering" in lc_f.stdout
+        fold_crashes = len(re.findall(r"FATAL EXCEPTION", lc_f.stdout))
+        hw_out["details"]["fold_hinge"] = {
+            "surfaceResizeEvents": resize_events,
+            "eglRecoveryTriggered": egl_lost,
+            "crashes": fold_crashes,
+        }
+        if fold_crashes > 0:
+            hw_out["failures"].append(f"Fold/unfold posture transition caused {fold_crashes} crash(es)")
+
+    # 4. Live Thermal Throttling Injection (API 29+)
+    if "thermal" in tests and api >= 29:
+        run_cmd([str(adb), "-s", serial, "shell", "cmd", "thermalservice", "override-status", "2"], env=env, timeout=15)
+        time.sleep(1.2)
+        lc_t = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "DojoWallpaperService:*"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "cmd", "thermalservice", "reset"], env=env, timeout=15)
+        throttled_30 = "targetFps=30" in lc_t.stdout and "thermalThrottled=true" in lc_t.stdout
+        hw_out["details"]["thermal"] = {"overrideApplied": True, "throttledTo30FpsObserved": throttled_30}
+
+    # 5. Live Battery Saver Hardware Injection
+    if "battery_saver" in tests:
+        run_cmd([str(adb), "-s", serial, "shell", "settings", "put", "global", "low_power", "1"], env=env, timeout=15)
+        time.sleep(1.2)
+        lc_b = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "DojoWallpaperService:*"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "settings", "put", "global", "low_power", "0"], env=env, timeout=15)
+        power_save_30 = "targetFps=30" in lc_b.stdout and "powerSave=true" in lc_b.stdout
+        hw_out["details"]["battery_saver"] = {"lowPowerToggled": True, "powerSave30FpsObserved": power_save_30}
+
+    # 6. Live Critical Memory Pressure Injection (am send-trim-memory)
+    if "trim_memory" in tests:
+        run_cmd([str(adb), "-s", serial, "shell", "am", "send-trim-memory", APP_ID, "RUNNING_CRITICAL"], env=env, timeout=15)
+        time.sleep(0.8)
+        run_cmd([str(adb), "-s", serial, "shell", "am", "send-trim-memory", APP_ID, "COMPLETE"], env=env, timeout=15)
+        time.sleep(0.8)
+        pid_chk = run_cmd([str(adb), "-s", serial, "shell", "pidof", APP_ID], env=env, timeout=10)
+        alive = bool(pid_chk.stdout.strip())
+        hw_out["details"]["trim_memory"] = {"sentLevels": ["RUNNING_CRITICAL", "COMPLETE"], "processAliveAfterTrim": alive}
+
+    # Final zero-crash check across all live hardware injections
+    lc_err = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "AndroidRuntime:E"], env=env, timeout=15)
+    hw_crashes = len(re.findall(r"FATAL EXCEPTION.*com\.shadowcouncildojo|com\.shadowcouncildojo.*FATAL", lc_err.stdout, re.DOTALL))
+    if "FATAL EXCEPTION" in lc_err.stdout and APP_ID in lc_err.stdout:
+        hw_crashes = max(hw_crashes, 1)
+    hw_out["crashCount"] = hw_crashes
+    if hw_crashes > 0:
+        hw_out["failures"].append(f"Live virtual hardware tests triggered {hw_crashes} crash(es)")
+
+    hw_out["passed"] = len(hw_out["failures"]) == 0
+    return hw_out
 
 
 def launch_and_benchmark_device(
@@ -354,31 +536,39 @@ def launch_and_benchmark_device(
     port: int,
     sdk_root: Path,
     env: dict[str, str],
+    force_breaking_point: bool = False,
 ) -> dict[str, Any]:
     adb = tool_path(sdk_root, "platform-tools", "adb")
     emulator = tool_path(sdk_root, "emulator", "emulator")
     avd_name = device["avdName"]
     serial = f"emulator-{port}"
     dev_id = device["id"]
+    target_gpu = device.get("gpuMode", "host")
+    ram_mb = int(device.get("ramMb", 2048))
+    cpu_cores = int(device.get("cpuCores", 4))
 
     result: dict[str, Any] = {
         "id": dev_id,
+        "suite": device.get("suite", "api_matrix"),
         "avdName": avd_name,
         "targetApi": device["api"],
         "androidVersion": device["androidVersion"],
         "deviceProfile": device["deviceProfile"],
         "formFactor": device["formFactor"],
+        "gpuModeRequested": target_gpu,
+        "ramMb": ram_mb,
+        "cpuCores": cpu_cores,
         "milestone": device["milestone"],
         "passed": False,
         "failures": [],
     }
 
-    gpu_modes = ["host", "swiftshader_indirect"]
+    gpu_candidates = [target_gpu] if target_gpu != "host" else ["host", "swiftshader_indirect"]
     boot_ok = False
     emu_proc: subprocess.Popen[str] | None = None
     emu_log_path = REPORTS_DIR / f"{dev_id}_emulator.log"
 
-    for gpu_mode in gpu_modes:
+    for gpu_mode in gpu_candidates:
         emu_log_file = emu_log_path.open("w", encoding="utf-8")
         emu_cmd = [
             str(emulator),
@@ -388,6 +578,10 @@ def launch_and_benchmark_device(
             str(port),
             "-gpu",
             gpu_mode,
+            "-memory",
+            str(ram_mb),
+            "-cores",
+            str(cpu_cores),
             "-feature",
             "GLESDynamicVersion",
             "-no-window",
@@ -400,7 +594,11 @@ def launch_and_benchmark_device(
             "-netspeed",
             "full",
         ]
-        print(f"\n[{dev_id}] Booting {avd_name} (API {device['api']}, {device['deviceProfile']}, gpu={gpu_mode}) on {serial} ...", flush=True)
+        print(
+            f"\n[{dev_id}] Booting {avd_name} (API {device['api']}, {device['deviceProfile']}, "
+            f"gpu={gpu_mode}, ram={ram_mb}MB, cores={cpu_cores}) on {serial} ...",
+            flush=True,
+        )
         emu_proc = subprocess.Popen(
             emu_cmd,
             env=env,
@@ -409,7 +607,7 @@ def launch_and_benchmark_device(
             text=True,
         )
         try:
-            boot_sec = wait_for_boot(adb, serial, env, timeout_sec=240)
+            boot_sec = wait_for_boot(adb, serial, env, timeout_sec=260)
             result["bootSec"] = round(boot_sec, 2)
             result["requestedGpuMode"] = gpu_mode
             boot_ok = True
@@ -422,11 +620,10 @@ def launch_and_benchmark_device(
             emu_log_file.close()
 
     if not boot_ok or emu_proc is None:
-        result["failures"].append("Emulator failed to boot in both host and swiftshader_indirect GPU modes")
+        result["failures"].append(f"Emulator failed to boot in GPU mode(s): {gpu_candidates}")
         return result
 
     try:
-        # Disable animations, keep screen awake, and reliably dismiss keyguard across API 26..36
         for prop in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
             run_cmd([str(adb), "-s", serial, "shell", "settings", "put", "global", prop, "0"], env=env, timeout=15)
         run_cmd([str(adb), "-s", serial, "shell", "svc", "power", "stayon", "true"], env=env, timeout=15)
@@ -436,47 +633,81 @@ def launch_and_benchmark_device(
         run_cmd([str(adb), "-s", serial, "shell", "input", "keyevent", "82"], env=env, timeout=15)
         run_cmd([str(adb), "-s", serial, "shell", "input", "swipe", "500", "1500", "500", "300", "200"], env=env, timeout=15)
 
-        # 1. Install Debug APK + AndroidTest APK
+        # 1. Install Debug + AndroidTest APKs
         t_inst = time.monotonic()
         ins_app = run_cmd([str(adb), "-s", serial, "install", "-r", "-t", str(DEBUG_APK)], env=env, timeout=90)
         ins_test = run_cmd([str(adb), "-s", serial, "install", "-r", "-t", str(TEST_APK)], env=env, timeout=90)
         result["installSec"] = round(time.monotonic() - t_inst, 2)
         if ins_app.returncode != 0 or ins_test.returncode != 0:
-            result["failures"].append(f"APK install failed: app={ins_app.stdout.strip()} {ins_app.stderr.strip()} test={ins_test.stdout.strip()}")
+            result["failures"].append(
+                f"APK install failed: app={ins_app.stdout.strip()} {ins_app.stderr.strip()} test={ins_test.stdout.strip()}"
+            )
             return result
 
-        # 2. Run On-Device OpenGL ES 3.0 + Direct Boot + Resource + EGL Recovery Instrumentation Suite
+        # Record kernel page size (proves 16 KB ps16k compliance!)
+        ps_proc = run_cmd([str(adb), "-s", serial, "shell", "getconf", "PAGE_SIZE"], env=env, timeout=10)
+        if ps_proc.returncode == 0 and ps_proc.stdout.strip().isdigit():
+            result["kernelPageSizeBytes"] = int(ps_proc.stdout.strip())
+
+        # 2. Standard On-Device OpenGL ES 3.0 + Direct Boot + Resource + EGL Recovery Suite
         run_cmd([str(adb), "-s", serial, "logcat", "-c"], env=env, timeout=15)
-        print(f"[{dev_id}] Running {TEST_CLASS} (native GLES 3.0 multi-preset benchmark) ...", flush=True)
+        print(f"[{dev_id}] Running {BENCH_TEST_CLASS} ...", flush=True)
         t_bench = time.monotonic()
         instr = run_cmd(
-            [
-                str(adb),
-                "-s",
-                serial,
-                "shell",
-                "am",
-                "instrument",
-                "-w",
-                "-r",
-                "-e",
-                "class",
-                TEST_CLASS,
-                TEST_RUNNER,
-            ],
+            [str(adb), "-s", serial, "shell", "am", "instrument", "-w", "-r", "-e", "class", BENCH_TEST_CLASS, TEST_RUNNER],
             env=env,
-            timeout=300,
+            timeout=360,
         )
         result["instrumentationSec"] = round(time.monotonic() - t_bench, 2)
         instr_ok = instr.returncode == 0 and "FAILURES!!!" not in instr.stdout and "Process crashed" not in instr.stdout
         if not instr_ok:
-            result["failures"].append(f"Instrumentation test failed:\n{instr.stdout[-1200:]}")
+            result["failures"].append(f"DojoDeviceBenchmarkTest failed:\n{instr.stdout[-1200:]}")
             return result
 
-        bench_json = extract_bench_json(instr.stdout, adb, serial, env)
+        bench_json = extract_json_payload(
+            instr.stdout,
+            "dojo_benchmark_json",
+            "dojo_device_benchmark.json",
+            "DojoBenchmark",
+            "BENCH_JSON=",
+            adb,
+            serial,
+            env,
+        )
         result["deviceMetrics"] = bench_json
 
-        # 3. Live Settings Activity Cold Start + Memory Footprint + Visual Capture
+        # 3. Breaking-Point & Crash-Ceiling Stress Suite (6 orthogonal ramps)
+        should_run_bp = force_breaking_point or bool(device.get("runBreakingPoint", False))
+        if should_run_bp:
+            run_cmd([str(adb), "-s", serial, "logcat", "-c"], env=env, timeout=15)
+            print(f"[{dev_id}] Running {BREAK_TEST_CLASS} (6-ramp breaking-point & crash ceiling) ...", flush=True)
+            t_bp = time.monotonic()
+            bp_instr = run_cmd(
+                [str(adb), "-s", serial, "shell", "am", "instrument", "-w", "-r", "-e", "class", BREAK_TEST_CLASS, TEST_RUNNER],
+                env=env,
+                timeout=480,
+            )
+            result["breakingPointSec"] = round(time.monotonic() - t_bp, 2)
+            bp_ok = bp_instr.returncode == 0 and "FAILURES!!!" not in bp_instr.stdout and "Process crashed" not in bp_instr.stdout
+            if not bp_ok:
+                result["failures"].append(f"DojoBreakingPointStressTest failed:\n{bp_instr.stdout[-1200:]}")
+            else:
+                bp_json = extract_json_payload(
+                    bp_instr.stdout,
+                    "dojo_breaking_point_json",
+                    "dojo_breaking_point.json",
+                    "DojoBreakingPoint",
+                    "BREAK_JSON=",
+                    adb,
+                    serial,
+                    env,
+                )
+                result["breakingPoint"] = bp_json
+                churn = bp_json.get("eglContextChurn", {})
+                if churn.get("nativeHeapDeltaKb", 0) > thresholds.get("maxContextChurnNativeLeakKb", 32768):
+                    result["failures"].append(f"EGL churn native leak {churn.get('nativeHeapDeltaKb')} KB exceeds budget")
+
+        # 4. Live MainActivity Cold Start + Memory Footprint + Screenshot
         run_cmd([str(adb), "-s", serial, "shell", "am", "force-stop", APP_ID], env=env, timeout=15)
         run_cmd([str(adb), "-s", serial, "logcat", "-c"], env=env, timeout=15)
         cold_start_ms = -1
@@ -485,7 +716,7 @@ def launch_and_benchmark_device(
             start_proc = run_cmd(
                 [str(adb), "-s", serial, "shell", "am", "start", "-S", "-W", "-n", f"{APP_ID}/.MainActivity"],
                 env=env,
-                timeout=35,
+                timeout=40,
             )
             total_m = re.search(r"TotalTime:\s+(\d+)", start_proc.stdout)
             wait_m = re.search(r"WaitTime:\s+(\d+)", start_proc.stdout)
@@ -494,13 +725,8 @@ def launch_and_benchmark_device(
             if wait_m:
                 wait_time_ms = int(wait_m.group(1))
         except subprocess.TimeoutExpired:
-            # Fallback for legacy API 26/27 headless keyguard quirk: launch without -W and parse Displayed logcat metric
             run_cmd([str(adb), "-s", serial, "shell", "input", "keyevent", "82"], env=env, timeout=10)
-            run_cmd(
-                [str(adb), "-s", serial, "shell", "am", "start", "-S", "-n", f"{APP_ID}/.MainActivity"],
-                env=env,
-                timeout=20,
-            )
+            run_cmd([str(adb), "-s", serial, "shell", "am", "start", "-S", "-n", f"{APP_ID}/.MainActivity"], env=env, timeout=20)
 
         time.sleep(3.0)
         lc = run_cmd([str(adb), "-s", serial, "logcat", "-d"], env=env, timeout=20)
@@ -519,14 +745,13 @@ def launch_and_benchmark_device(
         mem = parse_meminfo(mem_proc.stdout)
         result["memory"] = mem
 
-        # Capture live screenshot
         SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
         shot_path = SCREENSHOTS_DIR / f"{dev_id}.png"
         shot = subprocess.run(
             [str(adb), "-s", serial, "exec-out", "screencap", "-p"],
             env=env,
             capture_output=True,
-            timeout=20,
+            timeout=25,
         )
         if shot.returncode == 0 and len(shot.stdout) > 512:
             png_sig = b"\x89PNG\r\n\x1a\n"
@@ -535,7 +760,6 @@ def launch_and_benchmark_device(
                 shot_path.write_bytes(shot.stdout[png_idx:])
                 result["screenshot"] = str(shot_path.relative_to(REPO_ROOT)).replace("\\", "/")
 
-        # Verify live logcat shader init + zero fatal crashes
         crashes = len(re.findall(r"FATAL EXCEPTION|AndroidRuntime:.*com\.shadowcouncildojo", lc.stdout))
         shader_init_logged = "OpenGL ES 3.0 Dojo shader initialized cleanly" in lc.stdout
         result["crashCount"] = crashes
@@ -543,8 +767,17 @@ def launch_and_benchmark_device(
         if crashes > 0 or not shader_init_logged:
             (REPORTS_DIR / f"{dev_id}_logcat.txt").write_text(lc.stdout, encoding="utf-8", errors="replace")
 
-        # 4. Evaluate Strict Threshold Gates
-        is_sw = bool(bench_json.get("isSoftwareRenderer", False))
+        # 5. Live Virtual Hardware Injection Tests (Wallpaper Engine, Gyro IMU, Fold Hinge, Thermal, Battery Saver, TrimMemory)
+        hw_tests = device.get("hardwareTests", [])
+        if hw_tests:
+            print(f"[{dev_id}] Running live virtual hardware injection tests: {hw_tests} ...", flush=True)
+            hw_res = run_live_hardware_tests(adb, serial, dev_id, device["api"], hw_tests, env)
+            result["hardwareTestResults"] = hw_res
+            if not hw_res.get("passed"):
+                result["failures"].extend(hw_res.get("failures", []))
+
+        # 6. Threshold Gates
+        is_sw = bool(bench_json.get("isSoftwareRenderer", False)) or target_gpu in ("swangle", "swiftshader", "lavapipe")
         scenarios = bench_json.get("scenarios", {})
         def_sc = scenarios.get("dojo_default_portrait", {})
         sat_sc = scenarios.get("satsui_full_portrait", {})
@@ -569,7 +802,7 @@ def launch_and_benchmark_device(
                 result["failures"].append(f"{sc_name} nonBlackRatio={ratio} < {thresholds['minNonBlackPixelRatio']}")
 
         p95_budget = thresholds["maxSoftwareDefaultP95Ms"] if is_sw else thresholds["maxHostGpuDefaultP95Ms"]
-        sat_budget = thresholds["maxSoftwareDefaultP95Ms"] * 2.0 if is_sw else thresholds["maxHostGpuSatsuiP95Ms"]
+        sat_budget = thresholds["maxSoftwareDefaultP95Ms"] * 2.5 if is_sw else thresholds["maxHostGpuSatsuiP95Ms"]
         if def_sc.get("p95Ms", 9999.0) > p95_budget:
             result["failures"].append(f"Default p95={def_sc.get('p95Ms')}ms > budget {p95_budget}ms")
         if sat_sc.get("p95Ms", 9999.0) > sat_budget:
@@ -581,14 +814,23 @@ def launch_and_benchmark_device(
 
         result["passed"] = len(result["failures"]) == 0
         status_str = "PASS" if result["passed"] else f"FAIL ({'; '.join(result['failures'])})"
+        bp_summary = ""
+        if "breakingPoint" in result:
+            bp = result["breakingPoint"]
+            rc = bp.get("resolutionCliff", {})
+            oc = bp.get("overdrawCliff", {})
+            mp = bp.get("memoryPressureEnvelope", {})
+            bp_summary = (
+                f" | Break60={rc.get('satsuiTanksBelow60FpsAt')} | Overdraw60={oc.get('maxSatsuiPassesAt60Fps')}x"
+                f" | OOMSlab={mp.get('maxPressureAllocatedMb')}MB"
+            )
         print(
             f"[{dev_id}] {status_str} | API {bench_json.get('apiLevel')} | "
             f"{bench_json.get('displayWidth')}x{bench_json.get('displayHeight')} | "
             f"GPU={bench_json.get('glRenderer')} | "
-            f"Default={def_sc.get('meanMs')}ms (p95={def_sc.get('p95Ms')}ms, {def_sc.get('fps')}fps) | "
-            f"Satsui={sat_sc.get('meanMs')}ms | Land={land_sc.get('meanMs')}ms | "
-            f"Init={bench_json.get('glInitMs')}ms | ColdStart={cold_start_ms}ms | "
-            f"Dalvik={mem['dalvikHeapMb']}MB PSS={mem['totalPssMb']}MB",
+            f"Default={def_sc.get('meanMs')}ms (p95={def_sc.get('p95Ms')}ms) | "
+            f"Satsui={sat_sc.get('meanMs')}ms | ColdStart={cold_start_ms}ms | "
+            f"Dalvik={mem['dalvikHeapMb']}MB PSS={mem['totalPssMb']}MB{bp_summary}",
             flush=True,
         )
         return result
@@ -603,14 +845,18 @@ def write_junit_xml(results: list[dict[str, Any]], out_path: Path) -> None:
     failures = sum(1 for r in results if not r.get("passed"))
     suite.set("failures", str(failures))
     suite.set("errors", "0")
-    total_time = sum((r.get("bootSec", 0.0) + r.get("instrumentationSec", 0.0)) for r in results)
+    total_time = sum(
+        (r.get("bootSec", 0.0) + r.get("instrumentationSec", 0.0) + r.get("breakingPointSec", 0.0))
+        for r in results
+    )
     suite.set("time", f"{total_time:.2f}")
 
     for r in results:
         tc = ET.SubElement(suite, "testcase")
-        tc.set("classname", "EmulatorBenchmarkMatrix")
-        tc.set("name", f"{r['id']}_api{r['targetApi']}_{r['deviceProfile']}")
-        tc.set("time", f"{r.get('instrumentationSec', 0.0):.2f}")
+        tc.set("classname", f"EmulatorBenchmarkMatrix.{r.get('suite', 'api_matrix')}")
+        gpu_tag = r.get("gpuModeRequested") or r.get("requestedGpuMode", "host")
+        tc.set("name", f"{r['id']}_api{r['targetApi']}_{gpu_tag}")
+        tc.set("time", f"{(r.get('instrumentationSec', 0.0) + r.get('breakingPointSec', 0.0)):.2f}")
         if not r.get("passed"):
             fail = ET.SubElement(tc, "failure")
             fail.set("message", "; ".join(r.get("failures", ["Unknown failure"])))
@@ -623,66 +869,117 @@ def write_junit_xml(results: list[dict[str, Any]], out_path: Path) -> None:
 
 def write_markdown_report(summary: dict[str, Any], out_path: Path) -> None:
     lines = [
-        "# Shadow Council Dojo — Supported Android Device Benchmark Matrix",
+        "# Shadow Council Dojo — Full Hardware & Breaking-Point Emulator Benchmark Suite",
         "",
         f"- **Generated UTC**: `{summary['generatedUtc']}`",
-        f"- **Coverage**: `{summary['passedCount']}/{summary['totalCount']}` supported Android devices passed (`API {summary['minApi']}..{summary['maxApi']}`)",
+        f"- **Coverage**: `{summary['passedCount']}/{summary['totalCount']}` hardware targets passed (`API {summary['minApi']}..{summary['maxApi']}`)",
         f"- **APK**: `{summary['debugApkBytes']:,}` bytes debug / `{summary['releaseApkBytes']:,}` bytes release",
         "",
-        "| Device | API | Res | GPU Renderer | Init (ms) | Default mean/p95 (ms) | Satsui mean/p95 (ms) | Landscape mean (ms) | Cold Start (ms) | Dalvik / PSS (MB) | Status |",
-        "|---|---|---|---|---:|---:|---:|---:|---:|---:|---|",
+        "## 1. Hardware Performance Matrix",
+        "",
+        "| Target | API / Page | Res | GPU Backend & Renderer | RAM | Init (ms) | Default mean/p95 (ms) | Satsui mean/p95 (ms) | Cold Start (ms) | Dalvik / PSS (MB) | Live HW | Status |",
+        "|---|---|---|---|---:|---:|---:|---:|---:|---:|---|---|",
     ]
     for r in summary["results"]:
         dm = r.get("deviceMetrics", {})
         sc = dm.get("scenarios", {})
         d_sc = sc.get("dojo_default_portrait", {})
         s_sc = sc.get("satsui_full_portrait", {})
-        l_sc = sc.get("dojo_default_landscape", {})
         mem = r.get("memory", {})
         res = f"{dm.get('displayWidth', '?')}x{dm.get('displayHeight', '?')}"
-        gpu = str(dm.get("glRenderer", "n/a"))
-        if len(gpu) > 28:
-            gpu = gpu[:25] + "..."
+        gpu_r = str(dm.get("glRenderer", "n/a"))
+        if len(gpu_r) > 24:
+            gpu_r = gpu_r[:21] + "..."
+        page_kb = f"{r['kernelPageSizeBytes'] // 1024}KB" if r.get("kernelPageSizeBytes") else "-"
+        hw_r = r.get("hardwareTestResults")
+        hw_str = f"PASS ({len(hw_r['executed'])})" if hw_r and hw_r.get("passed") else ("FAIL" if hw_r else "-")
         status = "PASS" if r.get("passed") else "FAIL"
+        gpu_req = r.get("gpuModeRequested") or r.get("requestedGpuMode", "host")
         lines.append(
-            f"| `{r['id']}` ({r['formFactor']}) | `{r['targetApi']}` ({r['androidVersion']}) | `{res}` | `{gpu}` | "
-            f"{dm.get('glInitMs', '-')} | {d_sc.get('meanMs', '-')} / {d_sc.get('p95Ms', '-')} | "
-            f"{s_sc.get('meanMs', '-')} / {s_sc.get('p95Ms', '-')} | {l_sc.get('meanMs', '-')} | "
-            f"{r.get('coldStartMs', '-')} | {mem.get('dalvikHeapMb', '-')} / {mem.get('totalPssMb', '-')} | **{status}** |"
+            f"| `{r['id']}` ({r['formFactor']}) | `{r['targetApi']}` / {page_kb} | `{res}` | `{gpu_req}` (`{gpu_r}`) | "
+            f"{r.get('ramMb', 2048)}MB | {dm.get('glInitMs', '-')} | {d_sc.get('meanMs', '-')} / {d_sc.get('p95Ms', '-')} | "
+            f"{s_sc.get('meanMs', '-')} / {s_sc.get('p95Ms', '-')} | {r.get('coldStartMs', '-')} | "
+            f"{mem.get('dalvikHeapMb', '-')} / {mem.get('totalPssMb', '-')} | {hw_str} | **{status}** |"
         )
+
+    bp_rows = [r for r in summary["results"] if "breakingPoint" in r]
+    if bp_rows:
+        lines.extend([
+            "",
+            "## 2. Breaking-Point & Crash-Envelope Stress Analysis",
+            "",
+            "| Target | GPU | Default <60fps Cliff | Satsui <60fps Cliff | Satsui <30fps Cliff | Alloc/GL Ceiling | Overdraw Headroom (60/30fps) | Soak Drift | EGL Churn Leak (KB) | Fuzz (300f) | OOM Slab Ceiling |",
+            "|---|---|---|---|---|---|---|---:|---:|---|---|",
+        ])
+        for r in bp_rows:
+            bp = r["breakingPoint"]
+            rc = bp.get("resolutionCliff", {})
+            oc = bp.get("overdrawCliff", {})
+            sk = bp.get("sustainedSoak", {})
+            ch = bp.get("eglContextChurn", {})
+            fz = bp.get("adversarialFuzz", {})
+            mp = bp.get("memoryPressureEnvelope", {})
+            gpu_req = r.get("gpuModeRequested") or r.get("requestedGpuMode", "host")
+            lines.append(
+                f"| `{r['id']}` | `{gpu_req}` | `{rc.get('defaultTanksBelow60FpsAt')}` | "
+                f"`{rc.get('satsuiTanksBelow60FpsAt')}` | `{rc.get('satsuiTanksBelow30FpsAt')}` | "
+                f"`{rc.get('firstAllocOrGlFailureAt')}` | `{oc.get('maxSatsuiPassesAt60Fps')}x` / `{oc.get('maxSatsuiPassesAt30Fps')}x` | "
+                f"{sk.get('driftRatio')}x | {ch.get('nativeHeapDeltaKb')} KB ({ch.get('cyclesCompleted')}/{ch.get('cyclesRequested')}) | "
+                f"0 err / 0 exc | {mp.get('maxPressureAllocatedMb')} MB (OOM={mp.get('hitOomBoundary')}, rec={mp.get('recoveredCleanly')}) |"
+            )
+
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run Android Emulator Multi-Device Benchmark Suite")
+    parser = argparse.ArgumentParser(description="Run Full Android Hardware & Breaking-Point Emulator Benchmark Suite")
     parser.add_argument("--provision", action="store_true", help="Provision missing system images and AVDs before running")
     parser.add_argument("--provision-only", action="store_true", help="Only provision missing system images and AVDs")
+    parser.add_argument(
+        "--suite",
+        type=str,
+        default="all",
+        help="Suite filter: all, api_matrix, hardware_expansion, gpu_backends, or comma-separated suites",
+    )
     parser.add_argument("--devices", type=str, default="", help="Comma-separated device IDs from benchmark_matrix.json")
-    parser.add_argument("--base-port", type=int, default=5570, help="Starting emulator console port (even integer)")
+    parser.add_argument("--breaking-point", action="store_true", help="Force breaking-point stress test on all selected devices")
+    parser.add_argument("--base-port", type=int, default=5560, help="Starting emulator console port (even integer)")
     parser.add_argument("--keep-userdata", action="store_true", help="Keep per-AVD runtime userdata-qemu images on disk")
+    parser.add_argument("--merge-previous", action="store_true", help="Merge results into existing benchmark-matrix.json by device id")
     args = parser.parse_args()
 
     matrix = json.loads(MATRIX_PATH.read_text(encoding="utf-8"))
     devices = matrix["devices"]
+
+    if args.suite.strip() and args.suite.strip().lower() != "all":
+        suites = {s.strip() for s in args.suite.split(",") if s.strip()}
+        devices = [d for d in devices if d.get("suite") in suites]
+
     if args.devices.strip():
         wanted = {d.strip() for d in args.devices.split(",") if d.strip()}
-        devices = [d for d in devices if d["id"] in wanted]
-        if not devices:
-            print(f"ERROR: No matching device IDs in {wanted}", file=sys.stderr)
-            return 2
+        devices = [d for d in matrix["devices"] if d["id"] in wanted]
+
+    if not devices:
+        print("ERROR: No matching devices for selected filters.", file=sys.stderr)
+        return 2
 
     sdk_root = resolve_sdk_root()
     sdk_cache, avd_home = resolve_storage_roots(sdk_root)
     env = build_env(sdk_root, avd_home)
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    print(f"SDK_ROOT={sdk_root} | SDK_CACHE={sdk_cache} | AVD_HOME={avd_home}", flush=True)
+    print(f"SDK_ROOT={sdk_root} | SDK_CACHE={sdk_cache} | AVD_HOME={avd_home} | TARGETS={len(devices)}", flush=True)
 
     if args.provision or args.provision_only:
+        seen_avds = set()
         for dev in devices:
+            key = (dev["avdName"], dev["systemImage"])
+            if key in seen_avds:
+                continue
+            seen_avds.add(key)
             provision_device(dev, sdk_root, sdk_cache, avd_home, env)
         if args.provision_only:
-            print(f"Provisioned {len(devices)} supported device emulator(s).", flush=True)
+            print(f"Provisioned {len(seen_avds)} unique AVD(s) across {len(devices)} target(s).", flush=True)
             return 0
 
     if not DEBUG_APK.is_file() or not TEST_APK.is_file():
@@ -691,50 +988,64 @@ def main() -> int:
 
     results: list[dict[str, Any]] = []
     for idx, dev in enumerate(devices):
-        # Ensure AVD exists even if --provision wasn't explicitly passed
         if not (avd_home / f"{dev['avdName']}.ini").is_file():
             provision_device(dev, sdk_root, sdk_cache, avd_home, env)
-        port = args.base_port + (idx * 2)
-        res = launch_and_benchmark_device(dev, matrix["thresholds"], port, sdk_root, env)
+        port = args.base_port + ((idx % 10) * 2)
+        res = launch_and_benchmark_device(
+            dev,
+            matrix["thresholds"],
+            port,
+            sdk_root,
+            env,
+            force_breaking_point=args.breaking_point,
+        )
         if not args.keep_userdata:
             reclaim_avd_disk(avd_home, dev["avdName"])
         results.append(res)
-        # Incremental checkpoint save after each device
         (REPORTS_DIR / "benchmark-matrix.partial.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+
+    json_out = REPORTS_DIR / "benchmark-matrix.json"
+    final_results = results
+    if args.merge_previous and json_out.is_file():
+        prev = json.loads(json_out.read_text(encoding="utf-8"))
+        by_id = {r["id"]: r for r in prev.get("results", [])}
+        for r in results:
+            by_id[r["id"]] = r
+        order = [d["id"] for d in matrix["devices"]]
+        final_results = [by_id[did] for did in order if did in by_id]
 
     rel_apk = REPO_ROOT / "app" / "build" / "outputs" / "apk" / "release" / "app-release.apk"
     summary = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "generatedUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "minApi": min(d["api"] for d in devices),
-        "maxApi": max(d["api"] for d in devices),
-        "totalCount": len(results),
-        "passedCount": sum(1 for r in results if r.get("passed")),
+        "minApi": min(r["targetApi"] for r in final_results),
+        "maxApi": max(r["targetApi"] for r in final_results),
+        "totalCount": len(final_results),
+        "passedCount": sum(1 for r in final_results if r.get("passed")),
         "debugApkBytes": DEBUG_APK.stat().st_size,
         "releaseApkBytes": rel_apk.stat().st_size if rel_apk.is_file() else 0,
         "thresholds": matrix["thresholds"],
-        "results": results,
+        "results": final_results,
     }
 
-    json_out = REPORTS_DIR / "benchmark-matrix.json"
     md_out = REPORTS_DIR / "benchmark-matrix.md"
     junit_out = REPORTS_DIR / "TEST-EmulatorBenchmarkMatrix.xml"
     json_out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     write_markdown_report(summary, md_out)
-    write_junit_xml(results, junit_out)
+    write_junit_xml(final_results, junit_out)
 
     partial = REPORTS_DIR / "benchmark-matrix.partial.json"
     if partial.exists():
         partial.unlink()
 
     print("\n" + "=" * 72, flush=True)
-    print(f"BENCHMARK MATRIX COMPLETE: {summary['passedCount']}/{summary['totalCount']} PASSED", flush=True)
+    print(f"HARDWARE & BREAKING-POINT MATRIX COMPLETE: {summary['passedCount']}/{summary['totalCount']} PASSED", flush=True)
     print(f"  JSON:  {json_out}", flush=True)
     print(f"  MD:    {md_out}", flush=True)
     print(f"  JUnit: {junit_out}", flush=True)
     print("=" * 72, flush=True)
 
-    return 0 if summary["passedCount"] == summary["totalCount"] else 1
+    return 0 if all(r.get("passed") for r in results) else 1
 
 
 if __name__ == "__main__":

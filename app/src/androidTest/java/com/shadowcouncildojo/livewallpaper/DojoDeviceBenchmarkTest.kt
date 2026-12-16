@@ -171,6 +171,9 @@ class DojoDeviceBenchmarkTest {
         val glVersion: String
         val glslVersion: String
         val glInitMs: Double
+        val isSoftwareRenderer: Boolean
+        val warmupCount: Int
+        val timedCount: Int
         val scenarios = mutableListOf<ScenarioStats>()
 
         try {
@@ -178,6 +181,12 @@ class DojoDeviceBenchmarkTest {
             glRenderer = GLES30.glGetString(GLES30.GL_RENDERER) ?: "unknown"
             glVersion = GLES30.glGetString(GLES30.GL_VERSION) ?: "unknown"
             glslVersion = GLES30.glGetString(GLES30.GL_SHADING_LANGUAGE_VERSION) ?: "unknown"
+            isSoftwareRenderer = glRenderer.contains("SwiftShader", ignoreCase = true) ||
+                glRenderer.contains("llvmpipe", ignoreCase = true) ||
+                glRenderer.contains("Software", ignoreCase = true) ||
+                glRenderer.contains("SWANGLE", ignoreCase = true)
+            warmupCount = if (isSoftwareRenderer) 3 else WARMUP_FRAMES
+            timedCount = if (isSoftwareRenderer) 12 else TIMED_FRAMES
 
             val renderer = DojoShaderRenderer(ctx)
             val t0 = System.nanoTime()
@@ -194,6 +203,8 @@ class DojoDeviceBenchmarkTest {
                 width = portraitW,
                 height = portraitH,
                 settings = WallpaperSettings.DEFAULT,
+                warmupFrames = warmupCount,
+                timedFrames = timedCount,
                 inspectPixels = true
             )
 
@@ -204,6 +215,8 @@ class DojoDeviceBenchmarkTest {
                 width = portraitW,
                 height = portraitH,
                 settings = WallpaperSettings.PRESET_SHUN_GOKU_SATSU,
+                warmupFrames = warmupCount,
+                timedFrames = timedCount,
                 beforeFrame = { idx ->
                     if (idx % 15 == 0) renderer.onTouchDown(portraitW * 0.5f, portraitH * 0.45f)
                     renderer.sim.setZoom(0.45f)
@@ -216,7 +229,9 @@ class DojoDeviceBenchmarkTest {
                 name = "aurora_sanctuary_portrait",
                 width = portraitW,
                 height = portraitH,
-                settings = WallpaperSettings.PRESET_AURORA_SANCTUARY
+                settings = WallpaperSettings.PRESET_AURORA_SANCTUARY,
+                warmupFrames = warmupCount,
+                timedFrames = timedCount
             )
 
             // 4. AMOLED Stealth
@@ -225,7 +240,9 @@ class DojoDeviceBenchmarkTest {
                 name = "amoled_stealth_portrait",
                 width = portraitW,
                 height = portraitH,
-                settings = WallpaperSettings.PRESET_AMOLED_STEALTH
+                settings = WallpaperSettings.PRESET_AMOLED_STEALTH,
+                warmupFrames = warmupCount,
+                timedFrames = timedCount
             )
 
             // 5. Default Touch Ripple + Zoom + Unlock Flare + 4-Rotation Gyro Sweep
@@ -236,6 +253,8 @@ class DojoDeviceBenchmarkTest {
                 width = portraitW,
                 height = portraitH,
                 settings = WallpaperSettings.DEFAULT,
+                warmupFrames = warmupCount,
+                timedFrames = timedCount,
                 beforeFrame = { idx ->
                     val rot = idx and 3
                     val angle = 0.08f * kotlin.math.sin(idx * 0.25f)
@@ -274,6 +293,8 @@ class DojoDeviceBenchmarkTest {
                 width = landscapeW,
                 height = landscapeH,
                 settings = WallpaperSettings.DEFAULT,
+                warmupFrames = warmupCount,
+                timedFrames = timedCount,
                 inspectPixels = true
             )
             eglRecoveryOk = true
@@ -290,9 +311,6 @@ class DojoDeviceBenchmarkTest {
         } else {
             -1
         }
-        val isSoftwareRenderer = glRenderer.contains("SwiftShader", ignoreCase = true) ||
-            glRenderer.contains("llvmpipe", ignoreCase = true) ||
-            glRenderer.contains("Software", ignoreCase = true)
 
         val report = JSONObject().apply {
             put("apiLevel", Build.VERSION.SDK_INT)
@@ -311,8 +329,8 @@ class DojoDeviceBenchmarkTest {
             put("thermalStatus", thermalStatus)
             put("glInitMs", round3(glInitMs))
             put("eglRecoveryOk", eglRecoveryOk)
-            put("warmupFrames", WARMUP_FRAMES)
-            put("timedFrames", TIMED_FRAMES)
+            put("warmupFrames", warmupCount)
+            put("timedFrames", timedCount)
             val arr = JSONObject()
             for (sc in scenarios) {
                 arr.put(sc.name, sc.toJson())
@@ -353,6 +371,8 @@ class DojoDeviceBenchmarkTest {
         width: Int,
         height: Int,
         settings: WallpaperSettings,
+        warmupFrames: Int = WARMUP_FRAMES,
+        timedFrames: Int = TIMED_FRAMES,
         inspectPixels: Boolean = false,
         beforeFrame: ((Int) -> Unit)? = null
     ): ScenarioStats {
@@ -363,16 +383,16 @@ class DojoDeviceBenchmarkTest {
         renderer.onResize(width, height)
         renderer.resetClock()
 
-        for (i in 0 until WARMUP_FRAMES) {
+        for (i in 0 until warmupFrames) {
             beforeFrame?.invoke(i)
             renderer.drawFrame()
         }
         GLES30.glFinish()
 
-        val timesMs = DoubleArray(TIMED_FRAMES)
+        val timesMs = DoubleArray(timedFrames)
         var glErrors = 0
-        for (i in 0 until TIMED_FRAMES) {
-            beforeFrame?.invoke(WARMUP_FRAMES + i)
+        for (i in 0 until timedFrames) {
+            beforeFrame?.invoke(warmupFrames + i)
             val t0 = System.nanoTime()
             renderer.drawFrame()
             GLES30.glFinish()

@@ -313,7 +313,7 @@ class MainActivity : Activity(), SensorEventListener {
             setEGLContextClientVersion(3)
             setEGLConfigChooser(8, 8, 8, 8, 0, 0)
             setRenderer(object : GLSurfaceView.Renderer {
-                override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) = renderer.onGlCreated()
+                override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) = renderer.onGlCreated(contextRecreated = true)
                 override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = renderer.onResize(width, height)
                 override fun onDrawFrame(gl: GL10?) = renderer.drawFrame()
             })

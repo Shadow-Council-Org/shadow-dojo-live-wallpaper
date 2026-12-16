@@ -23,6 +23,7 @@ class DojoShaderContractTest {
         val frag = readRaw("dojo_frag.glsl")
 
         assertTrue(vert.trimStart().startsWith("#version 300 es"))
+        assertTrue("Vertex shader must use explicit aPos attribute (SwiftShader/ANGLE/PowerVR compatibility)", vert.contains("layout(location = 0) in vec2 aPos"))
         assertTrue(frag.trimStart().startsWith("#version 300 es"))
 
         val requiredUniforms = listOf(

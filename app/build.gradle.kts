@@ -115,10 +115,14 @@ val benchmarkPython: String = System.getenv("DOJO_BENCH_PYTHON")
 
 tasks.register<Exec>("provisionBenchmarkEmulators") {
     group = "verification"
-    description = "Provisions Android Emulator system images and AVDs for all supported API levels (26..36)."
+    description = "Provisions Android Emulator system images and AVDs across all supported API levels (26..36) and hardware classes."
     workingDir = rootProject.projectDir
     val deviceFilter = (project.findProperty("benchmarkDevices") as String?)?.trim().orEmpty()
+    val suiteFilter = (project.findProperty("benchmarkSuite") as String?)?.trim().orEmpty()
     val cmd = mutableListOf(benchmarkPython, "tools/emulator_benchmark_matrix.py", "--provision-only")
+    if (suiteFilter.isNotEmpty()) {
+        cmd += listOf("--suite", suiteFilter)
+    }
     if (deviceFilter.isNotEmpty()) {
         cmd += listOf("--devices", deviceFilter)
     }
@@ -127,17 +131,32 @@ tasks.register<Exec>("provisionBenchmarkEmulators") {
 
 tasks.register<Exec>("benchmarkEmulatorMatrix") {
     group = "verification"
-    description = "Runs the on-device OpenGL ES 3.0, memory, cold-start, and lifecycle benchmark suite across all supported Android emulators (API 26..36)."
+    description = "Runs the full hardware, multi-GPU, live virtual-sensor, and breaking-point stress benchmark suite across supported Android emulators."
     dependsOn("assembleDebug", "assembleDebugAndroidTest")
     workingDir = rootProject.projectDir
     val deviceFilter = (project.findProperty("benchmarkDevices") as String?)?.trim().orEmpty()
+    val suiteFilter = (project.findProperty("benchmarkSuite") as String?)?.trim().orEmpty()
     val provision = (project.findProperty("benchmarkProvision") as String?)?.equals("true", ignoreCase = true) == true
+    val forceBreaking = (project.findProperty("benchmarkBreakingPoint") as String?)?.equals("true", ignoreCase = true) == true
+    val mergePrev = (project.findProperty("benchmarkMerge") as String?)?.equals("true", ignoreCase = true) == true
     val cmd = mutableListOf(benchmarkPython, "tools/emulator_benchmark_matrix.py")
-    if (provision) {
-        cmd += "--provision"
-    }
-    if (deviceFilter.isNotEmpty()) {
-        cmd += listOf("--devices", deviceFilter)
-    }
+    if (provision) cmd += "--provision"
+    if (forceBreaking) cmd += "--breaking-point"
+    if (mergePrev) cmd += "--merge-previous"
+    if (suiteFilter.isNotEmpty()) cmd += listOf("--suite", suiteFilter)
+    if (deviceFilter.isNotEmpty()) cmd += listOf("--devices", deviceFilter)
     commandLine(cmd)
+}
+
+tasks.register<Exec>("benchmarkHardwareExpansion") {
+    group = "verification"
+    description = "Runs the expanded hardware form-factor, 16KB page-size, multi-GPU (swangle/swiftshader/lavapipe), live virtual hardware injection, and breaking-point stress suite."
+    dependsOn("assembleDebug", "assembleDebugAndroidTest")
+    workingDir = rootProject.projectDir
+    commandLine(
+        benchmarkPython,
+        "tools/emulator_benchmark_matrix.py",
+        "--suite", "hardware_expansion,gpu_backends",
+        "--merge-previous"
+    )
 }
