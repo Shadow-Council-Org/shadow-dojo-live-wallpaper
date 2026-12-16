@@ -44,11 +44,11 @@ class GyroTiltTracker(
 
     /**
      * Feed a unit quaternion (w, x, y, z) from TYPE_GAME_ROTATION_VECTOR or TYPE_ROTATION_VECTOR.
-     * Returns (tiltX, tiltY) in (-1, 1).
+     * Zero heap allocations: updates [tiltX] and [tiltY] in place in (-1, 1).
      */
-    fun updateQuaternion(wIn: Float, xIn: Float, yIn: Float, zIn: Float, dtSec: Float): Pair<Float, Float> {
+    fun updateQuaternion(wIn: Float, xIn: Float, yIn: Float, zIn: Float, dtSec: Float) {
         val norm = sqrt(wIn * wIn + xIn * xIn + yIn * yIn + zIn * zIn)
-        if (!norm.isFinite() || norm < 1e-6f) return tiltX to tiltY
+        if (!norm.isFinite() || norm < 1e-6f) return
         var w = wIn / norm
         var x = xIn / norm
         var y = yIn / norm
@@ -59,7 +59,7 @@ class GyroTiltTracker(
             hasBase = true
             tiltX = 0f
             tiltY = 0f
-            return 0f to 0f
+            return
         }
 
         // Enforce shortest-arc hemisphere so q and -q never cause a sign flip
@@ -104,13 +104,12 @@ class GyroTiltTracker(
                 bz = nz / bNorm
             }
         }
-        return tiltX to tiltY
     }
 
     /**
-     * Fallback updater when only TYPE_GRAVITY is available.
+     * Fallback updater when only TYPE_GRAVITY is available. Zero heap allocations.
      */
-    fun updateGravity(gx: Float, gy: Float, gz: Float, dtSec: Float): Pair<Float, Float> {
+    fun updateGravity(gx: Float, gy: Float, gz: Float, dtSec: Float) {
         val roll = atan2(gx, sqrt(gy * gy + gz * gz))
         val pitch = atan2(gy, sqrt(gx * gx + gz * gz))
         if (!hasGravityBase) {
@@ -119,7 +118,7 @@ class GyroTiltTracker(
             hasGravityBase = true
             tiltX = 0f
             tiltY = 0f
-            return 0f to 0f
+            return
         }
         val dRoll = roll - gBaseRoll
         val dPitch = pitch - gBasePitch
@@ -132,7 +131,6 @@ class GyroTiltTracker(
             gBaseRoll += dRoll * alpha
             gBasePitch += dPitch * alpha
         }
-        return tiltX to tiltY
     }
 }
 

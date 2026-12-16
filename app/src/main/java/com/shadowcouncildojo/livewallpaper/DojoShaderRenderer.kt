@@ -26,9 +26,11 @@ class DojoShaderRenderer(private val context: Context) {
 
     private var program = 0
     private var vao = 0
-    private val textures = IntArray(3)
+    private val textures = IntArray(4)
     private var width = 1
     private var height = 1
+    private var resDirty = true
+    private var lastUploadedSettings: WallpaperSettings? = null
     private var lastFrameNs = 0L
     private var initialized = false
 
@@ -104,26 +106,33 @@ class DojoShaderRenderer(private val context: Context) {
         val uBackdrop = GLES30.glGetUniformLocation(program, "uBackdrop")
         val uMask = GLES30.glGetUniformLocation(program, "uMask")
         val uLeaf = GLES30.glGetUniformLocation(program, "uLeaf")
+        val uNoise = GLES30.glGetUniformLocation(program, "uNoise")
 
-        GLES30.glGenTextures(3, textures, 0)
+        GLES30.glGenTextures(4, textures, 0)
         uploadUnpremultipliedRawTexture(textures[0], 0, R.raw.dojo_backdrop_rgba)
         uploadUnpremultipliedRawTexture(textures[1], 1, R.raw.dojo_white_mask)
         uploadUnpremultipliedRawTexture(textures[2], 2, R.raw.dojo_leaf)
+        uploadNoiseLutTexture(textures[3], 3)
 
         GLES30.glUniform1i(uBackdrop, 0)
         GLES30.glUniform1i(uMask, 1)
         GLES30.glUniform1i(uLeaf, 2)
+        GLES30.glUniform1i(uNoise, 3)
 
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glBindVertexArray(vao)
+        resDirty = true
+        lastUploadedSettings = null
         lastFrameNs = System.nanoTime()
         initialized = true
-        Log.i(TAG, "OpenGL ES 3.0 Dojo shader initialized cleanly (3 textures bound)")
+        Log.i(TAG, "OpenGL ES 3.0 Dojo shader initialized cleanly (4 textures bound, RG8 noise LUT active)")
     }
 
     fun onResize(w: Int, h: Int) {
         width = w.coerceAtLeast(1)
         height = h.coerceAtLeast(1)
+        resDirty = true
         GLES30.glViewport(0, 0, width, height)
     }
 
@@ -146,36 +155,36 @@ class DojoShaderRenderer(private val context: Context) {
         val cfg = settings
         sim.step(dt, cfg.gyroParallax)
 
-        GLES30.glViewport(0, 0, width, height)
-        GLES30.glUseProgram(program)
-        GLES30.glBindVertexArray(vao)
+        // Dedicated EGL context keeps program, VAO, and texture units bound; only upload dirty state
+        if (resDirty) {
+            GLES30.glViewport(0, 0, width, height)
+            GLES30.glUniform2f(uRes, width.toFloat(), height.toFloat())
+            resDirty = false
+        }
 
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[0])
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[1])
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[2])
+        if (cfg !== lastUploadedSettings) {
+            GLES30.glUniform1f(uSatsui, cfg.satsui)
+            GLES30.glUniform1f(uAurora, cfg.aurora)
+            GLES30.glUniform1f(uAuroraTeal, cfg.auroraTeal)
+            GLES30.glUniform1f(uSmoke, cfg.smoke)
+            GLES30.glUniform1f(uMaskScale, cfg.maskScale)
+            GLES30.glUniform1f(uMaskY, cfg.maskY)
+            GLES30.glUniform1f(uMaskDarken, cfg.maskCrispness)
+            GLES30.glUniform1f(uMaskFx, cfg.rayReach)
+            GLES30.glUniform1f(uEyeGlow, cfg.eyeGlow)
+            GLES30.glUniform1f(uShowLeaves, if (cfg.showLeaves) 1.0f else 0.0f)
+            GLES30.glUniform1f(uShowEmbers, if (cfg.showEmbers) 1.0f else 0.0f)
+            GLES30.glUniform1f(uAmoled, cfg.amoled)
+            lastUploadedSettings = cfg
+        }
 
-        GLES30.glUniform2f(uRes, width.toFloat(), height.toFloat())
+        // Dynamic per-frame uniforms only (6 JNI calls instead of 19)
         GLES30.glUniform1f(uTime, sim.simTime)
         GLES30.glUniform1f(uSwipe, sim.swipeCur)
         GLES30.glUniform2f(uTilt, sim.tiltCurX, sim.tiltCurY)
-        GLES30.glUniform1f(uSatsui, cfg.satsui)
-        GLES30.glUniform1f(uAurora, cfg.aurora)
-        GLES30.glUniform1f(uAuroraTeal, cfg.auroraTeal)
-        GLES30.glUniform1f(uSmoke, cfg.smoke)
-        GLES30.glUniform1f(uMaskScale, cfg.maskScale)
-        GLES30.glUniform1f(uMaskY, cfg.maskY)
-        GLES30.glUniform1f(uMaskDarken, cfg.maskCrispness)
-        GLES30.glUniform1f(uMaskFx, cfg.rayReach)
-        GLES30.glUniform1f(uEyeGlow, cfg.eyeGlow)
         GLES30.glUniform1f(uSurge, sim.surge)
         GLES30.glUniform2f(uSurgeOrigin, sim.surgeOriginX, sim.surgeOriginY)
         GLES30.glUniform1f(uStarPhase, sim.starPhase)
-        GLES30.glUniform1f(uShowLeaves, if (cfg.showLeaves) 1.0f else 0.0f)
-        GLES30.glUniform1f(uShowEmbers, if (cfg.showEmbers) 1.0f else 0.0f)
-        GLES30.glUniform1f(uAmoled, cfg.amoled)
 
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
     }
@@ -258,5 +267,58 @@ class DojoShaderRenderer(private val context: Context) {
         } finally {
             bmp.recycle()
         }
+    }
+
+    /**
+     * Deterministically generates a 256x256 tileable RG8 value-noise LUT (128 KB VRAM, 0 bytes APK)
+     * so GPU bilinear hardware evaluates two independent smooth-noise channels in a single texture tap.
+     */
+    private fun uploadNoiseLutTexture(texId: Int, unit: Int) {
+        val n = 256
+        val base = ByteArray(n * n)
+        for (y in 0 until n) {
+            for (x in 0 until n) {
+                var px = (x * 0.1031) % 1.0
+                var py = (y * 0.1031) % 1.0
+                if (px < 0.0) px += 1.0
+                if (py < 0.0) py += 1.0
+                var pz = px
+                val d = px * (py + 33.33) + py * (pz + 33.33) + pz * (px + 33.33)
+                px += d; py += d; pz += d
+                var h = ((px + py) * pz) % 1.0
+                if (h < 0.0) h += 1.0
+                base[y * n + x] = (h * 255.99).toInt().coerceIn(0, 255).toByte()
+            }
+        }
+        val buf = ByteBuffer.allocateDirect(n * n * 2).order(ByteOrder.nativeOrder())
+        for (y in 0 until n) {
+            val y2 = (y + 17) and 255
+            val row1 = y * n
+            val row2 = y2 * n
+            for (x in 0 until n) {
+                buf.put(base[row1 + x])
+                buf.put(base[row2 + ((x + 37) and 255)])
+            }
+        }
+        buf.position(0)
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_RG8,
+            n,
+            n,
+            0,
+            GLES30.GL_RG,
+            GLES30.GL_UNSIGNED_BYTE,
+            buf
+        )
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
     }
 }

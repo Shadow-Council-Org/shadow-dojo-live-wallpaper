@@ -1,7 +1,10 @@
 package com.shadowcouncildojo.livewallpaper
 
 import android.app.WallpaperColors
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.hardware.Sensor
@@ -19,6 +22,7 @@ import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 
 /**
@@ -52,6 +56,41 @@ class DojoWallpaperService : WallpaperService() {
         private var renderThread: EglRenderThread? = null
         private var surfaceReady = false
         private var engineVisible = false
+        @Volatile
+        private var powerSaveMode = false
+        private var powerSaveReceiverRegistered = false
+
+        private val powerSaveReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                refreshPowerSaveMode()
+            }
+        }
+
+        private fun refreshPowerSaveMode() {
+            val ps = powerManager.isPowerSaveMode
+            powerSaveMode = ps
+            renderThread?.setPowerSaveMode(ps)
+            applySurfaceFrameRateHint(surfaceHolder, ps)
+        }
+
+        private fun applySurfaceFrameRateHint(holder: SurfaceHolder?, powerSave: Boolean) {
+            val surface = holder?.surface ?: return
+            if (!surface.isValid) return
+            val targetFps = if (powerSave) 30f else 60f
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    surface.setFrameRate(
+                        targetFps,
+                        Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                        Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                    )
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    surface.setFrameRate(targetFps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
+            }
+        }
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
@@ -59,6 +98,15 @@ class DojoWallpaperService : WallpaperService() {
             setOffsetNotificationsEnabled(true)
             renderer.settings = SettingsStore.load(applicationContext)
             SettingsStore.prefs(applicationContext).registerOnSharedPreferenceChangeListener(this)
+            powerSaveMode = powerManager.isPowerSaveMode
+            val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                applicationContext.registerReceiver(powerSaveReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                applicationContext.registerReceiver(powerSaveReceiver, filter)
+            }
+            powerSaveReceiverRegistered = true
         }
 
         override fun onComputeColors(): WallpaperColors {
@@ -82,6 +130,7 @@ class DojoWallpaperService : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             surfaceReady = true
+            applySurfaceFrameRateHint(holder, powerSaveMode)
             startRenderThread(holder)
         }
 
@@ -93,13 +142,14 @@ class DojoWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
             engineVisible = visible
-            renderThread?.setPaused(!visible)
             if (visible) {
+                refreshPowerSaveMode()
                 renderer.settings = SettingsStore.load(applicationContext)
                 registerTiltSensor()
             } else {
                 unregisterTiltSensor()
             }
+            renderThread?.setPaused(!visible)
         }
 
         override fun onOffsetsChanged(
@@ -137,6 +187,10 @@ class DojoWallpaperService : WallpaperService() {
         override fun onDestroy() {
             super.onDestroy()
             SettingsStore.prefs(applicationContext).unregisterOnSharedPreferenceChangeListener(this)
+            if (powerSaveReceiverRegistered) {
+                runCatching { applicationContext.unregisterReceiver(powerSaveReceiver) }
+                powerSaveReceiverRegistered = false
+            }
             unregisterTiltSensor()
             stopRenderThread()
         }
@@ -181,7 +235,7 @@ class DojoWallpaperService : WallpaperService() {
             }
             lastSensorNs = event.timestamp
 
-            val (nx, ny) = when (event.sensor.type) {
+            when (event.sensor.type) {
                 Sensor.TYPE_GAME_ROTATION_VECTOR,
                 Sensor.TYPE_ROTATION_VECTOR -> {
                     SensorManager.getQuaternionFromVector(quatBuf, event.values)
@@ -191,7 +245,7 @@ class DojoWallpaperService : WallpaperService() {
                     tiltTracker.updateGravity(event.values[0], event.values[1], event.values[2], dtSec)
                 }
             }
-            renderer.sim.setTiltTarget(nx, ny)
+            renderer.sim.setTiltTarget(tiltTracker.tiltX, tiltTracker.tiltY)
             if (!loggedFirstSensorSample) {
                 loggedFirstSensorSample = true
                 Log.i(TAG, "First tilt sensor sample received type=${event.sensor.type}")
@@ -202,7 +256,7 @@ class DojoWallpaperService : WallpaperService() {
 
         private fun startRenderThread(holder: SurfaceHolder) {
             stopRenderThread()
-            val t = EglRenderThread(holder, renderer, powerManager).apply {
+            val t = EglRenderThread(holder, renderer, powerSaveMode).apply {
                 setPaused(!engineVisible)
                 start()
             }
@@ -218,12 +272,14 @@ class DojoWallpaperService : WallpaperService() {
     private class EglRenderThread(
         private val holder: SurfaceHolder,
         private val renderer: DojoShaderRenderer,
-        private val powerManager: PowerManager
+        initialPowerSave: Boolean
     ) : Thread("DojoWallpaperGL") {
 
         private val lock = Object()
         private var running = true
         private var paused = true
+        @Volatile
+        private var powerSaveMode = initialPowerSave
         private var pendingW = 0
         private var pendingH = 0
         private var sizeDirty = false
@@ -231,6 +287,10 @@ class DojoWallpaperService : WallpaperService() {
         private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
         private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+
+        fun setPowerSaveMode(ps: Boolean) {
+            powerSaveMode = ps
+        }
 
         fun setPaused(p: Boolean) {
             synchronized(lock) {
@@ -274,14 +334,18 @@ class DojoWallpaperService : WallpaperService() {
                     renderer.onResize(rect.width(), rect.height())
                 }
 
+                var nextFrameDeadlineNs = System.nanoTime()
+
                 while (true) {
                     var w = 0
                     var h = 0
                     var doResize = false
                     var keepRunning = true
+                    var resumed = false
 
                     synchronized(lock) {
                         while (running && paused) {
+                            resumed = true
                             try {
                                 lock.wait()
                             } catch (_: InterruptedException) {
@@ -299,12 +363,14 @@ class DojoWallpaperService : WallpaperService() {
                     }
 
                     if (!keepRunning) break
+                    if (resumed) {
+                        nextFrameDeadlineNs = System.nanoTime()
+                    }
 
                     if (doResize && w > 0 && h > 0) {
                         renderer.onResize(w, h)
                     }
 
-                    val frameStart = System.nanoTime()
                     renderer.drawFrame()
                     if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
                         val err = EGL14.eglGetError()
@@ -314,14 +380,19 @@ class DojoWallpaperService : WallpaperService() {
                         }
                     }
 
-                    // Adaptive frame pacing: 60fps normal, 30fps in Battery Saver
-                    val targetMs = if (powerManager.isPowerSaveMode) 33L else 16L
-                    val elapsedMs = (System.nanoTime() - frameStart) / 1_000_000L
-                    val sleepMs = targetMs - elapsedMs
-                    if (sleepMs > 1L) {
-                        try {
-                            sleep(sleepMs)
-                        } catch (_: InterruptedException) {
+                    // Drift-free adaptive deadline pacing (0 Binder IPCs/frame; 60fps normal / 30fps Battery Saver)
+                    val periodNs = if (powerSaveMode) 33_333_333L else 16_666_667L
+                    val nowNs = System.nanoTime()
+                    nextFrameDeadlineNs += periodNs
+                    if (nextFrameDeadlineNs < nowNs) {
+                        nextFrameDeadlineNs = nowNs
+                    } else {
+                        val sleepNs = nextFrameDeadlineNs - nowNs
+                        if (sleepNs > 1_000_000L) {
+                            try {
+                                sleep(sleepNs / 1_000_000L, (sleepNs % 1_000_000L).toInt())
+                            } catch (_: InterruptedException) {
+                            }
                         }
                     }
                 }
@@ -362,7 +433,10 @@ class DojoWallpaperService : WallpaperService() {
             eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, cfg, holder, surfAttribs, 0)
             if (eglSurface == EGL14.EGL_NO_SURFACE) return false
 
-            return EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+            if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) return false
+            // Lock EGL buffer swap cleanly to SurfaceFlinger VSync
+            EGL14.eglSwapInterval(eglDisplay, 1)
+            return true
         }
 
         private fun destroyEgl() {

@@ -55,6 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.roundToInt
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = DojoColors) {
                 Surface(modifier = Modifier.fillMaxSize(), color = DojoColors.background) {
                     DojoSettingsScreen(
+                        lifecycle = lifecycle,
                         onApplyWallpaper = { launchWallpaperPicker() }
                     )
                 }
@@ -97,7 +100,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun DojoSettingsScreen(onApplyWallpaper: () -> Unit) {
+private fun DojoSettingsScreen(lifecycle: Lifecycle, onApplyWallpaper: () -> Unit) {
     val context = LocalContext.current
     var cfg by remember { mutableStateOf(SettingsStore.load(context)) }
     val renderer = remember { DojoShaderRenderer(context.applicationContext) }
@@ -160,7 +163,7 @@ private fun DojoSettingsScreen(onApplyWallpaper: () -> Unit) {
                     .border(1.5.dp, Color(0xFF3B2466), RoundedCornerShape(24.dp))
                     .background(Color(0xFF050508))
             ) {
-                LiveGlPreview(renderer = renderer, settings = cfg)
+                LiveGlPreview(renderer = renderer, settings = cfg, lifecycle = lifecycle)
             }
         }
 
@@ -225,52 +228,87 @@ private fun DojoSettingsScreen(onApplyWallpaper: () -> Unit) {
 }
 
 @Composable
-private fun LiveGlPreview(renderer: DojoShaderRenderer, settings: WallpaperSettings) {
+private fun LiveGlPreview(renderer: DojoShaderRenderer, settings: WallpaperSettings, lifecycle: Lifecycle) {
     val context = LocalContext.current
     renderer.settings = settings
     var glViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
 
-    DisposableEffect(settings.gyroParallax) {
-        if (!settings.gyroParallax) {
-            renderer.sim.setTiltTarget(0f, 0f)
-            onDispose { }
-        } else {
-            val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-            val tracker = GyroTiltTracker()
-            val quatBuf = FloatArray(4)
-            var lastNs = 0L
-            val sensor = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
-                ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-                ?: sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
-            val listener = object : SensorEventListener {
-                override fun onSensorChanged(event: SensorEvent) {
-                    val dtSec = if (lastNs == 0L) 0f else ((event.timestamp - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
-                    lastNs = event.timestamp
-                    val (nx, ny) = when (event.sensor.type) {
-                        Sensor.TYPE_GAME_ROTATION_VECTOR,
-                        Sensor.TYPE_ROTATION_VECTOR -> {
-                            SensorManager.getQuaternionFromVector(quatBuf, event.values)
-                            tracker.updateQuaternion(quatBuf[0], quatBuf[1], quatBuf[2], quatBuf[3], dtSec)
-                        }
-                        else -> tracker.updateGravity(event.values[0], event.values[1], event.values[2], dtSec)
-                    }
-                    renderer.sim.setTiltTarget(nx, ny)
-                }
-                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    // 1. Bind GLSurfaceView strictly to foreground lifecycle (never paused by toggling settings)
+    DisposableEffect(lifecycle) {
+        val glObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glViewRef?.onResume()
+                Lifecycle.Event.ON_PAUSE -> glViewRef?.onPause()
+                else -> Unit
             }
-            if (sensor != null) {
-                sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-            }
-            onDispose {
-                sm.unregisterListener(listener)
-                renderer.sim.setTiltTarget(0f, 0f)
-            }
+        }
+        lifecycle.addObserver(glObserver)
+        onDispose {
+            lifecycle.removeObserver(glObserver)
+            glViewRef?.onPause()
         }
     }
 
-    DisposableEffect(Unit) {
+    // 2. Bind gyro sensor strictly to foreground lifecycle + gyroParallax toggle
+    DisposableEffect(lifecycle, settings.gyroParallax) {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val tracker = GyroTiltTracker()
+        val quatBuf = FloatArray(4)
+        var lastNs = 0L
+        var sensorActive = false
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val dtSec = if (lastNs == 0L) 0f else ((event.timestamp - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                lastNs = event.timestamp
+                when (event.sensor.type) {
+                    Sensor.TYPE_GAME_ROTATION_VECTOR,
+                    Sensor.TYPE_ROTATION_VECTOR -> {
+                        SensorManager.getQuaternionFromVector(quatBuf, event.values)
+                        tracker.updateQuaternion(quatBuf[0], quatBuf[1], quatBuf[2], quatBuf[3], dtSec)
+                    }
+                    else -> tracker.updateGravity(event.values[0], event.values[1], event.values[2], dtSec)
+                }
+                renderer.sim.setTiltTarget(tracker.tiltX, tracker.tiltY)
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+
+        fun startSensor() {
+            if (!settings.gyroParallax || sensor == null || sensorActive) return
+            tracker.reset()
+            lastNs = 0L
+            sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+            sensorActive = true
+        }
+
+        fun stopSensor() {
+            if (sensorActive) {
+                sm.unregisterListener(listener)
+                sensorActive = false
+            }
+            renderer.sim.setTiltTarget(0f, 0f)
+        }
+
+        val sensorObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> startSensor()
+                Lifecycle.Event.ON_PAUSE -> stopSensor()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(sensorObserver)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            startSensor()
+        } else {
+            stopSensor()
+        }
+
         onDispose {
-            glViewRef?.onPause()
+            lifecycle.removeObserver(sensorObserver)
+            stopSensor()
         }
     }
 

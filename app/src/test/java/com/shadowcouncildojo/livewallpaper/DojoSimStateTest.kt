@@ -149,25 +149,25 @@ class DojoSimStateTest {
         // Regression: Euler getOrientation() suffered gimbal lock when holding phone upright at 90 deg pitch
         val tracker = GyroTiltTracker()
         val upright90 = quatFromAxisAngle(1f, 0f, 0f, (Math.PI / 2.0).toFloat())
-        val (x0, y0) = tracker.updateQuaternion(upright90[0], upright90[1], upright90[2], upright90[3], 0f)
-        assertEquals(0.0f, x0, 1e-5f)
-        assertEquals(0.0f, y0, 1e-5f)
+        tracker.updateQuaternion(upright90[0], upright90[1], upright90[2], upright90[3], 0f)
+        assertEquals(0.0f, tracker.tiltX, 1e-5f)
+        assertEquals(0.0f, tracker.tiltY, 1e-5f)
 
         // Gentle 8-degree turn around device local +Y while held completely upright
         val yaw8 = quatFromAxisAngle(0f, 1f, 0f, Math.toRadians(8.0).toFloat())
         val turned = quatMul(upright90, yaw8)
-        val (x1, y1) = tracker.updateQuaternion(turned[0], turned[1], turned[2], turned[3], 0.02f)
-        assertTrue("Expected noticeable smooth horizontal tilt (>0.45) at 8 deg, got $x1", x1 > 0.45f && x1 < 0.85f)
-        assertEquals(0.0f, y1, 0.02f)
+        tracker.updateQuaternion(turned[0], turned[1], turned[2], turned[3], 0.02f)
+        assertTrue("Expected noticeable smooth horizontal tilt (>0.45) at 8 deg, got ${tracker.tiltX}", tracker.tiltX > 0.45f && tracker.tiltX < 0.85f)
+        assertEquals(0.0f, tracker.tiltY, 0.02f)
 
         // Gentle 8-degree pitch around device local +X while held upright
         val pitch8 = quatFromAxisAngle(1f, 0f, 0f, Math.toRadians(8.0).toFloat())
         val pitched = quatMul(upright90, pitch8)
         tracker.reset()
         tracker.updateQuaternion(upright90[0], upright90[1], upright90[2], upright90[3], 0f)
-        val (x2, y2) = tracker.updateQuaternion(pitched[0], pitched[1], pitched[2], pitched[3], 0.02f)
-        assertEquals(0.0f, x2, 0.02f)
-        assertTrue("Expected noticeable smooth vertical tilt (>0.45) at 8 deg, got $y2", y2 > 0.45f && y2 < 0.85f)
+        tracker.updateQuaternion(pitched[0], pitched[1], pitched[2], pitched[3], 0.02f)
+        assertEquals(0.0f, tracker.tiltX, 0.02f)
+        assertTrue("Expected noticeable smooth vertical tilt (>0.45) at 8 deg, got ${tracker.tiltY}", tracker.tiltY > 0.45f && tracker.tiltY < 0.85f)
     }
 
     @Test
@@ -176,9 +176,9 @@ class DojoSimStateTest {
         val base = quatFromAxisAngle(1f, 0f, 0f, Math.toRadians(65.0).toFloat())
         tracker.updateQuaternion(base[0], base[1], base[2], base[3], 0f)
         // Negated quaternion (-q) represents identical 3D orientation and must yield (0, 0)
-        val (x, y) = tracker.updateQuaternion(-base[0], -base[1], -base[2], -base[3], 0.02f)
-        assertEquals(0.0f, x, 1e-4f)
-        assertEquals(0.0f, y, 1e-4f)
+        tracker.updateQuaternion(-base[0], -base[1], -base[2], -base[3], 0.02f)
+        assertEquals(0.0f, tracker.tiltX, 1e-4f)
+        assertEquals(0.0f, tracker.tiltY, 1e-4f)
     }
 
     @Test
@@ -188,25 +188,44 @@ class DojoSimStateTest {
         val tilted = quatMul(base, quatFromAxisAngle(0f, 1f, 0f, Math.toRadians(12.0).toFloat()))
         tracker.updateQuaternion(base[0], base[1], base[2], base[3], 0f)
 
-        val (initialX, _) = tracker.updateQuaternion(tilted[0], tilted[1], tilted[2], tilted[3], 0.02f)
-        assertTrue(initialX > 0.65f)
+        tracker.updateQuaternion(tilted[0], tilted[1], tilted[2], tilted[3], 0.02f)
+        assertTrue(tracker.tiltX > 0.65f)
 
         // Hold tilted steady for 12 seconds at 50Hz -> gently re-centers toward neutral
-        var lastX = initialX
         repeat(600) {
-            lastX = tracker.updateQuaternion(tilted[0], tilted[1], tilted[2], tilted[3], 0.02f).first
+            tracker.updateQuaternion(tilted[0], tilted[1], tilted[2], tilted[3], 0.02f)
         }
-        assertTrue("Expected steady posture to recenter (<0.12), got $lastX", kotlin.math.abs(lastX) < 0.12f)
+        assertTrue("Expected steady posture to recenter (<0.12), got ${tracker.tiltX}", kotlin.math.abs(tracker.tiltX) < 0.12f)
     }
 
     @Test
     fun gravityFallbackComputesBoundedTiltAndRecenters() {
         val tracker = GyroTiltTracker(recenterTauSec = 4.0f)
-        val (x0, y0) = tracker.updateGravity(0f, 8.5f, 4.9f, 0f)
-        assertEquals(0.0f, x0, 1e-5f)
-        assertEquals(0.0f, y0, 1e-5f)
+        tracker.updateGravity(0f, 8.5f, 4.9f, 0f)
+        assertEquals(0.0f, tracker.tiltX, 1e-5f)
+        assertEquals(0.0f, tracker.tiltY, 1e-5f)
 
-        val (x1, _) = tracker.updateGravity(2.0f, 8.2f, 4.9f, 0.02f)
-        assertTrue("Expected positive tilt on gravity shift, got $x1", x1 > 0.35f && x1 < 1.0f)
+        tracker.updateGravity(2.0f, 8.2f, 4.9f, 0.02f)
+        assertTrue("Expected positive tilt on gravity shift, got ${tracker.tiltX}", tracker.tiltX > 0.35f && tracker.tiltX < 1.0f)
+    }
+
+    @Test
+    fun hotLoopSimAndGyroStepStaysFastAndBounded() {
+        val tracker = GyroTiltTracker()
+        val sim = DojoSimState(initialTime = 0f)
+        val q0 = quatFromAxisAngle(1f, 0f, 0f, Math.toRadians(70.0).toFloat())
+        val q1 = quatMul(q0, quatFromAxisAngle(0f, 1f, 0f, Math.toRadians(7.0).toFloat()))
+        tracker.updateQuaternion(q0[0], q0[1], q0[2], q0[3], 0f)
+
+        val t0 = System.nanoTime()
+        repeat(10_000) { i ->
+            val q = if ((i and 1) == 0) q1 else q0
+            tracker.updateQuaternion(q[0], q[1], q[2], q[3], 0.02f)
+            sim.setTiltTarget(tracker.tiltX, tracker.tiltY)
+            sim.step(0.016f, gyroEnabled = true)
+        }
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
+        assertTrue("Expected 10k hot-loop steps under 150ms, took ${elapsedMs}ms", elapsedMs < 150.0)
+        assertTrue(sim.tiltCurX.isFinite() && kotlin.math.abs(sim.tiltCurX) <= 1.0f)
     }
 }
