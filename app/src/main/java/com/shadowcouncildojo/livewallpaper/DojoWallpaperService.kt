@@ -47,6 +47,7 @@ class DojoWallpaperService : WallpaperService() {
         }
         private val quatBuf = FloatArray(4)
         private var lastSensorNs: Long = 0L
+        private var loggedFirstSensorSample = false
 
         private var renderThread: EglRenderThread? = null
         private var surfaceReady = false
@@ -156,12 +157,14 @@ class DojoWallpaperService : WallpaperService() {
             if (!renderer.settings.gyroParallax) return
             tiltTracker.reset()
             lastSensorNs = 0L
+            loggedFirstSensorSample = false
             // Prefer GAME_ROTATION_VECTOR (IMU gyro+accel fusion, zero magnetometer drift/jumps)
             val rot = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
                 ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
                 ?: sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
                 ?: return
-            sensorManager.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
+            val ok = sensorManager.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
+            Log.i(TAG, "Tilt sensor registered=${ok} type=${rot.type} (${rot.name})")
         }
 
         private fun unregisterTiltSensor() {
@@ -189,6 +192,10 @@ class DojoWallpaperService : WallpaperService() {
                 }
             }
             renderer.sim.setTiltTarget(nx, ny)
+            if (!loggedFirstSensorSample) {
+                loggedFirstSensorSample = true
+                Log.i(TAG, "First tilt sensor sample received type=${event.sensor.type}")
+            }
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

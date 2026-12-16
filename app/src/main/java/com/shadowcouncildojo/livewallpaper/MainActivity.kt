@@ -2,7 +2,12 @@ package com.shadowcouncildojo.livewallpaper
 
 import android.app.WallpaperManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.view.MotionEvent
@@ -221,8 +226,47 @@ private fun DojoSettingsScreen(onApplyWallpaper: () -> Unit) {
 
 @Composable
 private fun LiveGlPreview(renderer: DojoShaderRenderer, settings: WallpaperSettings) {
+    val context = LocalContext.current
     renderer.settings = settings
     var glViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
+
+    DisposableEffect(settings.gyroParallax) {
+        if (!settings.gyroParallax) {
+            renderer.sim.setTiltTarget(0f, 0f)
+            onDispose { }
+        } else {
+            val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+            val tracker = GyroTiltTracker()
+            val quatBuf = FloatArray(4)
+            var lastNs = 0L
+            val sensor = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+                ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+                ?: sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val dtSec = if (lastNs == 0L) 0f else ((event.timestamp - lastNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                    lastNs = event.timestamp
+                    val (nx, ny) = when (event.sensor.type) {
+                        Sensor.TYPE_GAME_ROTATION_VECTOR,
+                        Sensor.TYPE_ROTATION_VECTOR -> {
+                            SensorManager.getQuaternionFromVector(quatBuf, event.values)
+                            tracker.updateQuaternion(quatBuf[0], quatBuf[1], quatBuf[2], quatBuf[3], dtSec)
+                        }
+                        else -> tracker.updateGravity(event.values[0], event.values[1], event.values[2], dtSec)
+                    }
+                    renderer.sim.setTiltTarget(nx, ny)
+                }
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+            if (sensor != null) {
+                sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+            }
+            onDispose {
+                sm.unregisterListener(listener)
+                renderer.sim.setTiltTarget(0f, 0f)
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {

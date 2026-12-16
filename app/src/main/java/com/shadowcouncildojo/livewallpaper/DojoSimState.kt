@@ -197,19 +197,25 @@ class DojoSimState(
 ) {
     var simTime: Float = initialTime
         private set
+    @Volatile
     var swipeTarget: Float = 0.50f
     var swipeCur: Float = 0.50f
         private set
+    @Volatile
     var tiltTargetX: Float = 0f
+    @Volatile
     var tiltTargetY: Float = 0f
     var tiltCurX: Float = 0f
         private set
     var tiltCurY: Float = 0f
         private set
+    @Volatile
     var surge: Float = 0f
         private set
+    @Volatile
     var surgeOriginX: Float = 0f
         private set
+    @Volatile
     var surgeOriginY: Float = 0f
         private set
     var starPhase: Float = -1f
