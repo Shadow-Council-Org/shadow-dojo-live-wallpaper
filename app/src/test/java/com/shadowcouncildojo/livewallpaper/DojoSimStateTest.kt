@@ -228,4 +228,17 @@ class DojoSimStateTest {
         assertTrue("Expected 10k hot-loop steps under 150ms, took ${elapsedMs}ms", elapsedMs < 150.0)
         assertTrue(sim.tiltCurX.isFinite() && kotlin.math.abs(sim.tiltCurX) <= 1.0f)
     }
+
+    @Test
+    fun nonFiniteTouchSurgeInputsAreRejectedSafely() {
+        val sim = DojoSimState(initialTime = 0f)
+        sim.triggerSurge(Float.NaN, 0.1f)
+        assertEquals(0.0f, sim.surge, 1e-5f)
+        sim.triggerSurge(0.1f, Float.POSITIVE_INFINITY)
+        assertEquals(0.0f, sim.surge, 1e-5f)
+        sim.triggerSurge(99f, -99f)
+        assertEquals(1.0f, sim.surge, 1e-5f)
+        assertEquals(2.0f, sim.surgeOriginX, 1e-5f)
+        assertEquals(-2.0f, sim.surgeOriginY, 1e-5f)
+    }
 }

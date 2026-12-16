@@ -230,9 +230,10 @@ class DojoSimState(
     }
 
     fun triggerSurge(aspectX: Float, aspectY: Float) {
+        if (!aspectX.isFinite() || !aspectY.isFinite()) return
         surge = 1.0f
-        surgeOriginX = aspectX
-        surgeOriginY = aspectY
+        surgeOriginX = aspectX.coerceIn(-2f, 2f)
+        surgeOriginY = aspectY.coerceIn(-2f, 2f)
     }
 
     fun fireShootingStar() {

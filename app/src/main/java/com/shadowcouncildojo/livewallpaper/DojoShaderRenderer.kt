@@ -145,6 +145,7 @@ class DojoShaderRenderer(private val context: Context) {
     }
 
     fun onTouchDown(xPx: Float, yPx: Float) {
+        if (!xPx.isFinite() || !yPx.isFinite()) return
         val w = width.toFloat().coerceAtLeast(1f)
         val h = height.toFloat().coerceAtLeast(1f)
         val aspect = w / h

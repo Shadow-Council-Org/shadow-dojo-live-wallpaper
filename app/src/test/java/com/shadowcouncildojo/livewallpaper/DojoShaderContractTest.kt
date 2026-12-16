@@ -83,8 +83,28 @@ class DojoShaderContractTest {
         assertFalse("App must not declare any <uses-permission>", manifest.contains("<uses-permission"))
         // Hardened Android manifest flags (OWASP MASVS)
         assertTrue("allowBackup must be false", manifest.contains("android:allowBackup=\"false\""))
+        assertTrue("Android 12+ dataExtractionRules must be wired", manifest.contains("android:dataExtractionRules=\"@xml/data_extraction_rules\""))
         assertTrue("usesCleartextTraffic must be false", manifest.contains("android:usesCleartextTraffic=\"false\""))
         assertTrue("WallpaperService must require BIND_WALLPAPER", manifest.contains("android:permission=\"android.permission.BIND_WALLPAPER\""))
+        // Android 12+ D2D exclusion file exists and blocks device-transfer
+        val rules = listOf(File("src/main/res/xml/data_extraction_rules.xml"), File("app/src/main/res/xml/data_extraction_rules.xml"))
+            .first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue("D2D transfer exclusion missing", rules.contains("<device-transfer>") && rules.contains("<exclude domain=\"root\" path=\".\" />"))
+        // Tapjacking mitigation on Settings root view
+        val mainAct = listOf(
+            File("src/main/java/com/shadowcouncildojo/livewallpaper/MainActivity.kt"),
+            File("app/src/main/java/com/shadowcouncildojo/livewallpaper/MainActivity.kt")
+        ).first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue("Tapjacking filterTouchesWhenObscured must be enabled", mainAct.contains("filterTouchesWhenObscured = true"))
+        // Gradle wrapper SHA-256 pinning & CI supply-chain hardening
+        val wrapperProps = listOf(File("../gradle/wrapper/gradle-wrapper.properties"), File("gradle/wrapper/gradle-wrapper.properties"))
+            .first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue("Gradle distributionSha256Sum must be pinned", Regex("""distributionSha256Sum=[0-9a-f]{64}""").containsMatchIn(wrapperProps))
+        val ci = listOf(File("../.github/workflows/android-ci.yml"), File(".github/workflows/android-ci.yml"))
+            .first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue("CI must enforce top-level empty permissions", ci.contains("permissions: {}"))
+        assertTrue("CI must disable checkout credential persistence", ci.contains("persist-credentials: false"))
+        assertTrue("CI must validate Gradle wrapper JAR", ci.contains("gradle/actions/wrapper-validation@"))
         // Zero third-party runtime dependencies + hardened APK packaging
         assertFalse("Zero third-party implementation() runtime deps allowed", Regex("""\bimplementation\s*\(""").containsMatchIn(gradle))
         assertTrue("Legacy v1 JAR signing must stay disabled for minSdk 26+", gradle.contains("enableV1Signing = false"))

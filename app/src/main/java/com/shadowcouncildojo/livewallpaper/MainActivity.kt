@@ -199,6 +199,7 @@ class MainActivity : Activity(), SensorEventListener {
         val scroll = ScrollView(this).apply {
             setBackgroundColor(COL_BG)
             isFillViewport = true
+            filterTouchesWhenObscured = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
 
