@@ -25,6 +25,8 @@ import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
@@ -109,6 +111,13 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.settings = cfg
 
         setContentView(buildRootView())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.setSystemBarsAppearance(
+                0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        }
         syncUiFromConfig()
     }
 
@@ -238,6 +247,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun buildRootView(): View {
         val scroll = ScrollView(this).apply {
+            tag = "root_scroll"
             setBackgroundColor(COL_BG)
             isFillViewport = true
             filterTouchesWhenObscured = true
@@ -250,11 +260,22 @@ class MainActivity : Activity(), SensorEventListener {
             val padV = dp(18f)
             setPadding(padH, padV, padH, padV)
             setOnApplyWindowInsetsListener { v, insets ->
-                @Suppress("DEPRECATION")
-                val top = insets.systemWindowInsetTop
-                @Suppress("DEPRECATION")
-                val bottom = insets.systemWindowInsetBottom
-                v.setPadding(padH, padV + top, padH, padV + bottom)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                    )
+                    v.setPadding(padH + bars.left, padV + bars.top, padH + bars.right, padV + bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val left = insets.systemWindowInsetLeft
+                    @Suppress("DEPRECATION")
+                    val top = insets.systemWindowInsetTop
+                    @Suppress("DEPRECATION")
+                    val right = insets.systemWindowInsetRight
+                    @Suppress("DEPRECATION")
+                    val bottom = insets.systemWindowInsetBottom
+                    v.setPadding(padH + left, padV + top, padH + right, padV + bottom)
+                }
                 insets
             }
         }
@@ -267,28 +288,29 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titleCol.addView(TextView(this).apply {
-            text = "SHADOW COUNCIL DOJO"
+            text = getString(R.string.header_brand)
             setTextColor(COL_ACCENT)
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.14f
         })
         titleCol.addView(TextView(this).apply {
-            text = "Aurora Oni Live Wallpaper"
+            text = getString(R.string.header_title)
             setTextColor(COL_TEXT)
             textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
         })
         header.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(Button(this).apply {
-            text = "Reset"
+            tag = "reset_button"
+            text = getString(R.string.btn_reset)
             isAllCaps = false
             setTextColor(0xFFD4D4D8.toInt())
             textSize = 12f
             minHeight = dp(48f)
             minWidth = dp(68f)
             background = rippleBg(Color.TRANSPARENT, 0xFF2E2E42.toInt(), 1f, 10f)
-            contentDescription = "Reset all wallpaper settings to Dojo Default"
+            contentDescription = getString(R.string.cd_reset)
             setOnClickListener {
                 confirmHaptic(it)
                 updateConfig(WallpaperSettings.DEFAULT, syncControls = true)
@@ -296,11 +318,15 @@ class MainActivity : Activity(), SensorEventListener {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48f)))
         col.addView(header, lpMatchWrap(bottomDp = 12f))
 
-        // 2. Live OpenGL ES 3.0 Preview Card + Toggleable Pixel Lock Screen Alignment Overlay
-        val previewContainer = FrameLayout(this)
-        val previewH = dp(348f)
+        // 2. Live OpenGL ES 3.0 Preview Card + Centered Lock Guide Pill (zero overlap on 320dp..2560px)
+        val previewSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val previewH = dp(340f)
         val previewW = (previewH * (9f / 19.5f)).roundToInt()
         val previewFrame = FrameLayout(this).apply {
+            tag = "preview_frame"
             background = roundedBg(0xFF050508.toInt(), COL_BORDER_ACCENT, 1.5f, 24f)
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
@@ -318,7 +344,7 @@ class MainActivity : Activity(), SensorEventListener {
                 override fun onDrawFrame(gl: GL10?) = renderer.drawFrame()
             })
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-            contentDescription = "Live OpenGL ES 3.0 wallpaper preview. Tap to trigger ripple."
+            contentDescription = getString(R.string.cd_preview)
             setOnTouchListener { v, ev ->
                 if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                     renderer.onTouchDown(ev.x, ev.y)
@@ -330,7 +356,10 @@ class MainActivity : Activity(), SensorEventListener {
         previewFrame.addView(glView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         // Mock Pixel Lock Screen alignment overlay (clock + fingerprint guide; non-intercepting)
-        lockGuideOverlay = buildLockScreenGuideOverlay().apply { visibility = View.GONE }
+        lockGuideOverlay = buildLockScreenGuideOverlay().apply {
+            tag = "lock_guide_overlay"
+            visibility = View.GONE
+        }
         previewFrame.addView(lockGuideOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         // Crisp rounded border overlay above SurfaceView
@@ -338,18 +367,21 @@ class MainActivity : Activity(), SensorEventListener {
             background = roundedBg(Color.TRANSPARENT, COL_BORDER_ACCENT, 1.5f, 24f)
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        previewContainer.addView(previewFrame, FrameLayout.LayoutParams(previewW, previewH, Gravity.CENTER))
+        previewSection.addView(previewFrame, LinearLayout.LayoutParams(previewW, previewH).apply {
+            bottomMargin = dp(8f)
+        })
 
-        // Floating Lock Guide toggle pill (right of preview frame)
+        // Centered Lock Guide toggle pill directly beneath preview card (guarantees zero edge collision on 720p)
         lockGuideButton = Button(this).apply {
-            text = "Lock Guide"
+            tag = "lock_guide_button"
+            text = getString(R.string.btn_lock_guide)
             isAllCaps = false
-            textSize = 11f
+            textSize = 12f
             setTextColor(COL_CHIP_TEXT)
-            minHeight = dp(38f)
-            setPadding(dp(10f), 0, dp(10f), 0)
+            minHeight = dp(44f)
+            setPadding(dp(16f), 0, dp(16f), 0)
             background = rippleBg(COL_CARD, COL_CHIP_BORDER, 1f, 10f)
-            contentDescription = "Toggle Pixel Lock Screen clock and fingerprint alignment guide"
+            contentDescription = getString(R.string.cd_lock_guide)
             setOnClickListener {
                 tickHaptic(it)
                 showLockGuide = !showLockGuide
@@ -361,14 +393,13 @@ class MainActivity : Activity(), SensorEventListener {
                 }
             }
         }
-        previewContainer.addView(lockGuideButton, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, dp(38f), Gravity.TOP or Gravity.END
-        ))
-        col.addView(previewContainer, lpMatchWrap(bottomDp = 14f))
+        previewSection.addView(lockGuideButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44f)))
+        col.addView(previewSection, lpMatchWrap(bottomDp = 12f))
 
         // 3. Primary CTA
         col.addView(Button(this).apply {
-            text = "Set as Live Wallpaper"
+            tag = "set_wallpaper_button"
+            text = getString(R.string.btn_set_live_wallpaper)
             isAllCaps = false
             setTextColor(Color.WHITE)
             textSize = 15f
@@ -383,36 +414,36 @@ class MainActivity : Activity(), SensorEventListener {
         })
 
         // 4. Presets Card (with live active-state highlighting)
-        col.addView(buildSectionCard("PRESETS") { card ->
+        col.addView(buildSectionCard(getString(R.string.section_presets)) { card ->
             card.addView(buildPresetRow(
-                "Dojo Default" to WallpaperSettings.PRESET_BALANCED,
-                "Satsui" to WallpaperSettings.PRESET_SHUN_GOKU_SATSU
+                getString(R.string.preset_dojo_default) to WallpaperSettings.PRESET_BALANCED,
+                getString(R.string.preset_satsui) to WallpaperSettings.PRESET_SHUN_GOKU_SATSU
             ), lpMatchWrap(bottomDp = 8f))
             card.addView(buildPresetRow(
-                "Aurora" to WallpaperSettings.PRESET_AURORA_SANCTUARY,
-                "AMOLED" to WallpaperSettings.PRESET_AMOLED_STEALTH
+                getString(R.string.preset_aurora) to WallpaperSettings.PRESET_AURORA_SANCTUARY,
+                getString(R.string.preset_amoled) to WallpaperSettings.PRESET_AMOLED_STEALTH
             ), lpMatchWrap())
         }, lpMatchWrap(bottomDp = 14f))
 
         // 5. Shader Sliders Card
-        col.addView(buildSectionCard("LIVE GLSL PARAMETERS") { card ->
-            addSlider(card, "Aurora Borealis Intensity", 0f, 1.50f, { it.aurora }) { v -> updateConfig(cfg.copy(aurora = v)) }
-            addSlider(card, "Aurora Teal-Violet Blend", 0f, 1.00f, { it.auroraTeal }) { v -> updateConfig(cfg.copy(auroraTeal = v)) }
-            addSlider(card, "Aurora Mask Crispness", 0.20f, 1.50f, { it.maskCrispness }) { v -> updateConfig(cfg.copy(maskCrispness = v)) }
-            addSlider(card, "Aurora Curtain Ray Reach", 0f, 2.00f, { it.rayReach }) { v -> updateConfig(cfg.copy(rayReach = v)) }
-            addSlider(card, "Smokey Shader Density", 0f, 1.50f, { it.smoke }) { v -> updateConfig(cfg.copy(smoke = v)) }
-            addSlider(card, "Background Satsui Aura", 0f, 1.50f, { it.satsui }) { v -> updateConfig(cfg.copy(satsui = v)) }
-            addSlider(card, "Dojo Mask Scale", 0.55f, 1.45f, { it.maskScale }) { v -> updateConfig(cfg.copy(maskScale = v)) }
-            addSlider(card, "Mask Vertical Position", 0.32f, 0.64f, { it.maskY }) { v -> updateConfig(cfg.copy(maskY = v)) }
-            addSlider(card, "Eye Glow Intensity", 0f, 1.50f, { it.eyeGlow }) { v -> updateConfig(cfg.copy(eyeGlow = v)) }
+        col.addView(buildSectionCard(getString(R.string.section_live_glsl)) { card ->
+            addSlider(card, getString(R.string.slider_aurora_intensity), 0f, 1.50f, { it.aurora }) { v -> updateConfig(cfg.copy(aurora = v)) }
+            addSlider(card, getString(R.string.slider_aurora_teal), 0f, 1.00f, { it.auroraTeal }) { v -> updateConfig(cfg.copy(auroraTeal = v)) }
+            addSlider(card, getString(R.string.slider_mask_crispness), 0.20f, 1.50f, { it.maskCrispness }) { v -> updateConfig(cfg.copy(maskCrispness = v)) }
+            addSlider(card, getString(R.string.slider_ray_reach), 0f, 2.00f, { it.rayReach }) { v -> updateConfig(cfg.copy(rayReach = v)) }
+            addSlider(card, getString(R.string.slider_smoke_density), 0f, 1.50f, { it.smoke }) { v -> updateConfig(cfg.copy(smoke = v)) }
+            addSlider(card, getString(R.string.slider_satsui_aura), 0f, 1.50f, { it.satsui }) { v -> updateConfig(cfg.copy(satsui = v)) }
+            addSlider(card, getString(R.string.slider_mask_scale), 0.55f, 1.45f, { it.maskScale }) { v -> updateConfig(cfg.copy(maskScale = v)) }
+            addSlider(card, getString(R.string.slider_mask_y), 0.32f, 0.64f, { it.maskY }) { v -> updateConfig(cfg.copy(maskY = v)) }
+            addSlider(card, getString(R.string.slider_eye_glow), 0f, 1.50f, { it.eyeGlow }) { v -> updateConfig(cfg.copy(eyeGlow = v)) }
         }, lpMatchWrap(bottomDp = 14f))
 
         // 6. Atmosphere, Sensors & Performance Card
-        col.addView(buildSectionCard("ATMOSPHERE, SENSORS & PERFORMANCE") { card ->
-            addToggle(card, "Website Drifting Leaves", { it.showLeaves }) { v -> updateConfig(cfg.copy(showLeaves = v)) }
-            addToggle(card, "Satsui Rising Embers", { it.showEmbers }) { v -> updateConfig(cfg.copy(showEmbers = v)) }
-            addToggle(card, "Gyro Tilt Parallax", { it.gyroParallax }) { v -> updateConfig(cfg.copy(gyroParallax = v)) }
-            addSlider(card, "Gyro Parallax Strength", 0f, 2.00f, { it.parallaxStrength }) { v -> updateConfig(cfg.copy(parallaxStrength = v)) }
+        col.addView(buildSectionCard(getString(R.string.section_atmosphere_perf)) { card ->
+            addToggle(card, getString(R.string.toggle_drifting_leaves), { it.showLeaves }) { v -> updateConfig(cfg.copy(showLeaves = v)) }
+            addToggle(card, getString(R.string.toggle_satsui_embers), { it.showEmbers }) { v -> updateConfig(cfg.copy(showEmbers = v)) }
+            addToggle(card, getString(R.string.toggle_gyro_parallax), { it.gyroParallax }) { v -> updateConfig(cfg.copy(gyroParallax = v)) }
+            addSlider(card, getString(R.string.slider_parallax_strength), 0f, 2.00f, { it.parallaxStrength }) { v -> updateConfig(cfg.copy(parallaxStrength = v)) }
             addFpsSelector(card)
         }, lpMatchWrap(bottomDp = 12f))
 
@@ -439,7 +470,7 @@ class MainActivity : Activity(), SensorEventListener {
             letterSpacing = 0.14f
         })
         clockCol.addView(TextView(this).apply {
-            text = "12:00"
+            text = getString(R.string.lock_guide_clock_sample)
             gravity = Gravity.CENTER_HORIZONTAL
             setTextColor(0xE6FFFFFF.toInt())
             textSize = 26f
@@ -519,23 +550,23 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun addFpsSelector(parent: LinearLayout) {
         parent.addView(TextView(this).apply {
-            text = "Frame Rate Cap (Auto drops to 30 on Battery Saver / Thermal)"
+            text = getString(R.string.fps_cap_caption)
             setTextColor(COL_MUTED)
             textSize = 11f
         }, lpMatchWrap(bottomDp = 6f).apply { topMargin = dp(6f) })
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val options = listOf(
-            "Auto" to WallpaperSettings.FPS_AUTO,
-            "60 FPS" to 60,
-            "30 FPS" to 30
+            getString(R.string.fps_auto) to WallpaperSettings.FPS_AUTO,
+            getString(R.string.fps_60) to 60,
+            getString(R.string.fps_30) to 30
         )
         options.forEachIndexed { idx, (label, fpsVal) ->
             val btn = Button(this).apply {
                 text = label
                 isAllCaps = false
                 textSize = 12f
-                minHeight = dp(42f)
+                minHeight = dp(44f)
                 setOnClickListener {
                     tickHaptic(it)
                     updateConfig(cfg.copy(targetFps = fpsVal))
@@ -550,7 +581,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 btn.setTextColor(if (active) Color.WHITE else COL_CHIP_TEXT)
             }
-            row.addView(btn, LinearLayout.LayoutParams(0, dp(42f), 1f).apply {
+            row.addView(btn, LinearLayout.LayoutParams(0, dp(44f), 1f).apply {
                 if (idx < options.lastIndex) marginEnd = dp(6f)
             })
         }
@@ -593,7 +624,7 @@ class MainActivity : Activity(), SensorEventListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     val value = minVal + (progress.toFloat() / steps) * (maxVal - minVal)
                     val roundedPct = (value * 100f).roundToInt()
-                    pct.text = "$roundedPct%"
+                    pct.text = getString(R.string.percent_format, roundedPct)
                     if (fromUser && !suppressBindings) {
                         val bucket = roundedPct / 5
                         if (bucket != lastHapticBucket) {
@@ -611,7 +642,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         syncBinders.add { s ->
             val v = getter(s).coerceIn(minVal, maxVal)
-            pct.text = "${(v * 100f).roundToInt()}%"
+            pct.text = getString(R.string.percent_format, (v * 100f).roundToInt())
             bar.progress = (((v - minVal) / (maxVal - minVal)) * steps).roundToInt().coerceIn(0, steps)
         }
     }
@@ -636,6 +667,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         val sw = Switch(this).apply {
             contentDescription = label
+            minimumHeight = dp(48f)
             thumbTintList = ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                 intArrayOf(Color.WHITE, 0xFFB4B4C2.toInt())
@@ -651,7 +683,8 @@ class MainActivity : Activity(), SensorEventListener {
                 }
             }
         }
-        row.addView(sw, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        row.setOnClickListener { sw.toggle() }
+        row.addView(sw, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48f)))
         parent.addView(row, lpMatchWrap())
 
         syncBinders.add { s -> sw.isChecked = getter(s) }

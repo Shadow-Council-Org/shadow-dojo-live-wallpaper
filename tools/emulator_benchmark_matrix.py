@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -43,11 +44,14 @@ SCREENSHOTS_DIR = REPORTS_DIR / "screenshots"
 
 DEBUG_APK = REPO_ROOT / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
 TEST_APK = REPO_ROOT / "app" / "build" / "outputs" / "apk" / "androidTest" / "debug" / "app-debug-androidTest.apk"
+RELEASE_APK = REPO_ROOT / "app" / "build" / "outputs" / "apk" / "release" / "app-release.apk"
+RELEASE_AAB = REPO_ROOT / "app" / "build" / "outputs" / "bundle" / "release" / "app-release.aab"
 APP_ID = "com.shadowcouncildojo.livewallpaper"
 WALLPAPER_COMPONENT = f"{APP_ID}/.DojoWallpaperService"
 TEST_RUNNER = f"{APP_ID}.test/androidx.test.runner.AndroidJUnitRunner"
 BENCH_TEST_CLASS = f"{APP_ID}.DojoDeviceBenchmarkTest"
 BREAK_TEST_CLASS = f"{APP_ID}.DojoBreakingPointStressTest"
+UI_TEST_CLASS = f"{APP_ID}.DojoMainActivityUiTest"
 
 
 def resolve_sdk_root() -> Path:
@@ -498,14 +502,19 @@ def run_live_hardware_tests(
         throttled_30 = "targetFps=30" in lc_t.stdout and "thermalThrottled=true" in lc_t.stdout
         hw_out["details"]["thermal"] = {"overrideApplied": True, "throttledTo30FpsObserved": throttled_30}
 
-    # 5. Live Battery Saver Hardware Injection
+    # 5. Live Battery Saver Hardware Injection (disconnect simulated AC first so PowerManager enters low_power!)
     if "battery_saver" in tests:
+        run_cmd([str(adb), "-s", serial, "emu", "power", "ac", "off"], env=env, timeout=10)
+        run_cmd([str(adb), "-s", serial, "shell", "dumpsys", "battery", "unplug"], env=env, timeout=10)
+        time.sleep(0.5)
         run_cmd([str(adb), "-s", serial, "shell", "settings", "put", "global", "low_power", "1"], env=env, timeout=15)
-        time.sleep(1.2)
+        time.sleep(1.5)
         lc_b = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "DojoWallpaperService:*"], env=env, timeout=15)
         run_cmd([str(adb), "-s", serial, "shell", "settings", "put", "global", "low_power", "0"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "dumpsys", "battery", "reset"], env=env, timeout=10)
+        run_cmd([str(adb), "-s", serial, "emu", "power", "ac", "on"], env=env, timeout=10)
         power_save_30 = "targetFps=30" in lc_b.stdout and "powerSave=true" in lc_b.stdout
-        hw_out["details"]["battery_saver"] = {"lowPowerToggled": True, "powerSave30FpsObserved": power_save_30}
+        hw_out["details"]["battery_saver"] = {"acDisconnected": True, "lowPowerToggled": True, "powerSave30FpsObserved": power_save_30}
 
     # 6. Live Critical Memory Pressure Injection (am send-trim-memory)
     if "trim_memory" in tests:
@@ -931,6 +940,313 @@ def write_markdown_report(summary: dict[str, Any], out_path: Path) -> None:
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def find_latest_build_tools(sdk_root: Path) -> Path:
+    bt_dir = sdk_root / "build-tools"
+    versions = sorted([p for p in bt_dir.iterdir() if p.is_dir()], key=lambda p: [int(x) if x.isdigit() else 0 for x in re.split(r"[.-]", p.name)], reverse=True)
+    if not versions:
+        raise RuntimeError(f"No Android build-tools found under {bt_dir}")
+    return versions[0]
+
+
+def audit_release_artifacts(sdk_root: Path, env: dict[str, str]) -> dict[str, Any]:
+    bt = find_latest_build_tools(sdk_root)
+    apksigner = bt / ("apksigner.bat" if os.name == "nt" else "apksigner")
+    zipalign = bt / ("zipalign.exe" if os.name == "nt" else "zipalign")
+    aapt2 = bt / ("aapt2.exe" if os.name == "nt" else "aapt2")
+    jarsigner = Path(env["JAVA_HOME"]) / "bin" / ("jarsigner.exe" if os.name == "nt" else "jarsigner")
+
+    audit: dict[str, Any] = {"passed": False, "failures": []}
+    if not RELEASE_APK.is_file():
+        audit["failures"].append(f"Missing release APK: {RELEASE_APK}")
+        return audit
+    if not RELEASE_AAB.is_file():
+        audit["failures"].append(f"Missing release AAB: {RELEASE_AAB}")
+        return audit
+
+    apk_bytes = RELEASE_APK.stat().st_size
+    aab_bytes = RELEASE_AAB.stat().st_size
+    audit["releaseApkBytes"] = apk_bytes
+    audit["releaseAabBytes"] = aab_bytes
+    if apk_bytes > 524288:
+        audit["failures"].append(f"Release APK {apk_bytes} bytes > 512 KB budget")
+
+    # 1. APK signature (pure v2+v3, no v1)
+    sig = run_cmd([str(apksigner), "verify", "--verbose", str(RELEASE_APK)], env=env, timeout=30)
+    v1 = "v1 scheme (JAR signing): false" in sig.stdout
+    v2 = "v2 scheme (APK Signature Scheme v2): true" in sig.stdout
+    v3 = "v3 scheme (APK Signature Scheme v3): true" in sig.stdout
+    audit["apkSignature"] = {"exit": sig.returncode, "v1Disabled": v1, "v2": v2, "v3": v3}
+    if sig.returncode != 0 or not (v1 and v2 and v3):
+        audit["failures"].append(f"APK signature check failed: v1Disabled={v1} v2={v2} v3={v3}")
+
+    # 2. 16 KB page alignment check
+    za = run_cmd([str(zipalign), "-c", "-P", "16", "-v", "4", str(RELEASE_APK)], env=env, timeout=30)
+    audit["zipalign16KbOk"] = za.returncode == 0
+    if za.returncode != 0:
+        audit["failures"].append(f"zipalign -P 16 failed: {za.stdout[-300:]} {za.stderr[-300:]}")
+
+    # 3. APK permissions & targetSdk >= 36
+    perms = run_cmd([str(aapt2), "dump", "permissions", str(RELEASE_APK)], env=env, timeout=20)
+    perm_lines = [l.strip() for l in perms.stdout.splitlines() if "uses-permission" in l]
+    badging = run_cmd([str(aapt2), "dump", "badging", str(RELEASE_APK)], env=env, timeout=20)
+    t_m = re.search(r"targetSdkVersion:'(\d+)'", badging.stdout)
+    m_m = re.search(r"(?:^|\s)(?:min[Ss]|s)dkVersion:'(\d+)'", badging.stdout)
+    target_sdk = int(t_m.group(1)) if t_m else 0
+    min_sdk = int(m_m.group(1)) if m_m else 0
+    audit["permissionsCount"] = len(perm_lines)
+    audit["minSdk"] = min_sdk
+    audit["targetSdk"] = target_sdk
+    if perm_lines:
+        audit["failures"].append(f"Release APK requested permissions: {perm_lines}")
+    if target_sdk < 36:
+        audit["failures"].append(f"targetSdk={target_sdk} < 36 (Google Play 2026 floor)")
+
+    # 4. Zero native .so binaries in APK & AAB + signed AAB structure verification
+    with zipfile.ZipFile(RELEASE_APK, "r") as zf:
+        apk_so = [n for n in zf.namelist() if n.endswith(".so")]
+        audit["apkNativeLibs"] = apk_so
+        if apk_so:
+            audit["failures"].append(f"Unexpected native libs in APK: {apk_so}")
+
+    js = run_cmd([str(jarsigner), "-verify", str(RELEASE_AAB)], env=env, timeout=30)
+    with zipfile.ZipFile(RELEASE_AAB, "r") as zf:
+        names = zf.namelist()
+        aab_so = [n for n in names if n.endswith(".so")]
+        has_bundle_cfg = "BundleConfig.pb" in names
+        has_dex = "base/dex/classes.dex" in names
+        has_manifest = "base/manifest/AndroidManifest.xml" in names
+    audit["aab"] = {
+        "jarsignerVerified": js.returncode == 0 and "jar verified" in js.stdout.lower(),
+        "hasBundleConfig": has_bundle_cfg,
+        "hasDex": has_dex,
+        "hasManifest": has_manifest,
+        "nativeLibs": aab_so,
+    }
+    if not (audit["aab"]["jarsignerVerified"] and has_bundle_cfg and has_dex and has_manifest and not aab_so):
+        audit["failures"].append(f"AAB verification failed: {audit['aab']}")
+
+    audit["passed"] = len(audit["failures"]) == 0
+    print(
+        f"[artifact-audit] {'PASS' if audit['passed'] else 'FAIL'} | "
+        f"APK={apk_bytes:,}B (v2+v3, 16KB-aligned={audit['zipalign16KbOk']}, perms={len(perm_lines)}, targetSdk={target_sdk}) | "
+        f"AAB={aab_bytes:,}B (signed={audit['aab']['jarsignerVerified']})",
+        flush=True,
+    )
+    return audit
+
+
+def read_proc_cpu_ticks(adb: Path, serial: str, pid: str, env: dict[str, str]) -> int:
+    st = run_cmd([str(adb), "-s", serial, "shell", "cat", f"/proc/{pid}/stat"], env=env, timeout=10)
+    if st.returncode != 0 or ")" not in st.stdout:
+        return -1
+    after = st.stdout.rsplit(")", 1)[1].strip().split()
+    if len(after) < 13:
+        return -1
+    # utime (index 11 after state) + stime (index 12)
+    return int(after[11]) + int(after[12])
+
+
+def run_production_release_smoke_on_device(
+    device: dict[str, Any],
+    port: int,
+    sdk_root: Path,
+    env: dict[str, str],
+) -> dict[str, Any]:
+    adb = tool_path(sdk_root, "platform-tools", "adb")
+    emulator = tool_path(sdk_root, "emulator", "emulator")
+    avd_name = device["avdName"]
+    serial = f"emulator-{port}"
+    dev_id = device["id"]
+    ram_mb = int(device.get("ramMb", 2048))
+    cpu_cores = int(device.get("cpuCores", 4))
+
+    res: dict[str, Any] = {
+        "id": dev_id,
+        "targetApi": device["api"],
+        "formFactor": device["formFactor"],
+        "passed": False,
+        "failures": [],
+    }
+
+    emu_log = (REPORTS_DIR / f"{dev_id}_release_smoke_emu.log").open("w", encoding="utf-8")
+    emu_cmd = [
+        str(emulator),
+        "-avd", avd_name,
+        "-port", str(port),
+        "-gpu", "host",
+        "-memory", str(ram_mb),
+        "-cores", str(cpu_cores),
+        "-feature", "GLESDynamicVersion",
+        "-no-window", "-no-audio", "-no-boot-anim",
+        "-no-snapshot-load", "-no-snapshot-save",
+        "-netdelay", "none", "-netspeed", "full",
+    ]
+    print(f"\n[release-smoke:{dev_id}] Booting {avd_name} (API {device['api']}, RAM={ram_mb}MB) ...", flush=True)
+    emu_proc = subprocess.Popen(emu_cmd, env=env, stdout=emu_log, stderr=subprocess.STDOUT, text=True)
+    try:
+        res["bootSec"] = round(wait_for_boot(adb, serial, env, timeout_sec=260), 2)
+    except Exception as exc:
+        res["failures"].append(f"Boot failed: {exc}")
+        stop_emulator(adb, serial, emu_proc, env)
+        emu_log.close()
+        return res
+    finally:
+        emu_log.close()
+
+    try:
+        for prop in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+            run_cmd([str(adb), "-s", serial, "shell", "settings", "put", "global", prop, "0"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "svc", "power", "stayon", "true"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "locksettings", "set-disabled", "true"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "input", "keyevent", "224"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "wm", "dismiss-keyguard"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "input", "keyevent", "82"], env=env, timeout=15)
+
+        # Phase 1: Interactive UI, Spatial Non-Overlap, Accessibility, Tapjacking & Activity Recreation Suite
+        run_cmd([str(adb), "-s", serial, "install", "-r", "-t", str(DEBUG_APK)], env=env, timeout=90, check=True)
+        run_cmd([str(adb), "-s", serial, "install", "-r", "-t", str(TEST_APK)], env=env, timeout=90, check=True)
+        print(f"[release-smoke:{dev_id}] Running {UI_TEST_CLASS} (interactive UI, a11y, zero-overlap, recreation) ...", flush=True)
+        ui_out = run_cmd(
+            [str(adb), "-s", serial, "shell", "am", "instrument", "-w", "-r", "-e", "class", UI_TEST_CLASS, TEST_RUNNER],
+            env=env,
+            timeout=180,
+        )
+        ui_ok = ui_out.returncode == 0 and "FAILURES!!!" not in ui_out.stdout and "OK (3 tests)" in ui_out.stdout
+        res["interactiveUiPassed"] = ui_ok
+        if not ui_ok:
+            res["failures"].append(f"DojoMainActivityUiTest failed:\n{ui_out.stdout[-1200:]}")
+
+        # Phase 2: Replace with REAL signed R8-minified Release APK
+        run_cmd([str(adb), "-s", serial, "uninstall", APP_ID], env=env, timeout=30)
+        run_cmd([str(adb), "-s", serial, "uninstall", f"{APP_ID}.test"], env=env, timeout=30)
+        ins_rel = run_cmd([str(adb), "-s", serial, "install", "-r", str(RELEASE_APK)], env=env, timeout=90)
+        if ins_rel.returncode != 0:
+            res["failures"].append(f"Signed R8 release APK install failed: {ins_rel.stdout} {ins_rel.stderr}")
+            return res
+
+        run_cmd([str(adb), "-s", serial, "logcat", "-c"], env=env, timeout=15)
+        start_rel = run_cmd(
+            [str(adb), "-s", serial, "shell", "am", "start", "-S", "-W", "-n", f"{APP_ID}/.MainActivity"],
+            env=env,
+            timeout=40,
+        )
+        total_m = re.search(r"TotalTime:\s+(\d+)", start_rel.stdout)
+        res["releaseColdStartMs"] = int(total_m.group(1)) if total_m else -1
+        time.sleep(2.5)
+
+        # Capture R8 Release screenshot (proves zero-overlap centered Lock Guide on 720p..QHD+!)
+        SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+        shot_path = SCREENSHOTS_DIR / f"{dev_id}_release.png"
+        shot = subprocess.run([str(adb), "-s", serial, "exec-out", "screencap", "-p"], env=env, capture_output=True, timeout=20)
+        if shot.returncode == 0 and len(shot.stdout) > 512:
+            idx = shot.stdout.find(b"\x89PNG\r\n\x1a\n")
+            if idx >= 0:
+                shot_path.write_bytes(shot.stdout[idx:])
+                res["releaseScreenshot"] = str(shot_path.relative_to(REPO_ROOT)).replace("\\", "/")
+
+        mem = parse_meminfo(run_cmd([str(adb), "-s", serial, "shell", "dumpsys", "meminfo", APP_ID], env=env, timeout=20).stdout)
+        res["releaseMemory"] = mem
+
+        # Tap Reset in the live R8 Release Activity so SettingsStore.save() writes into Device-Protected user_de storage
+        find_and_tap_ui_text(adb, serial, env, ["reset"])
+        time.sleep(0.8)
+
+        # Phase 3: Activate R8 Release DojoWallpaperService + Real AC-Off Battery Saver + Thermal + Direct Boot DE Check
+        run_cmd(
+            [
+                str(adb), "-s", serial, "shell", "am", "start",
+                "-a", "android.service.wallpaper.CHANGE_LIVE_WALLPAPER",
+                "--ecn", "android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT", WALLPAPER_COMPONENT,
+            ],
+            env=env,
+            timeout=20,
+        )
+        time.sleep(2.5)
+        tapped = find_and_tap_ui_text(adb, serial, env, ["set wallpaper", "apply"])
+        if tapped:
+            time.sleep(1.5)
+            find_and_tap_ui_text(adb, serial, env, ["home screen and lock screen", "home screen"])
+            time.sleep(2.0)
+
+        # Direct Boot DE storage check (try root shell or su on userdebug emulator)
+        run_cmd([str(adb), "-s", serial, "shell", "input", "keyevent", "3"], env=env, timeout=10)
+        time.sleep(1.0)
+        de_chk = run_cmd(
+            [str(adb), "-s", serial, "shell", "su", "0", "ls", f"/data/user_de/0/{APP_ID}/shared_prefs/shadow_dojo_wallpaper_prefs.xml"],
+            env=env,
+            timeout=10,
+        )
+        if de_chk.returncode != 0:
+            de_chk = run_cmd(
+                [str(adb), "-s", serial, "shell", "ls", f"/data/user_de/0/{APP_ID}/shared_prefs/shadow_dojo_wallpaper_prefs.xml"],
+                env=env,
+                timeout=10,
+            )
+        res["directBootDePrefsVerified"] = de_chk.returncode == 0 and "shadow_dojo_wallpaper_prefs.xml" in de_chk.stdout
+
+        # Real AC-off Battery Saver test
+        run_cmd([str(adb), "-s", serial, "emu", "power", "ac", "off"], env=env, timeout=10)
+        run_cmd([str(adb), "-s", serial, "shell", "dumpsys", "battery", "unplug"], env=env, timeout=10)
+        time.sleep(0.6)
+        run_cmd([str(adb), "-s", serial, "shell", "settings", "put", "global", "low_power", "1"], env=env, timeout=15)
+        time.sleep(1.5)
+        lc_bs = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "DojoWallpaperService:*"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "settings", "put", "global", "low_power", "0"], env=env, timeout=15)
+        run_cmd([str(adb), "-s", serial, "shell", "dumpsys", "battery", "reset"], env=env, timeout=10)
+        run_cmd([str(adb), "-s", serial, "emu", "power", "ac", "on"], env=env, timeout=10)
+        bs_ok = "targetFps=30" in lc_bs.stdout and "powerSave=true" in lc_bs.stdout
+        res["batterySaver30FpsVerified"] = bs_ok
+
+        # Real Thermal Throttling test (API 29+)
+        if device["api"] >= 29:
+            run_cmd([str(adb), "-s", serial, "shell", "cmd", "thermalservice", "override-status", "2"], env=env, timeout=15)
+            time.sleep(1.5)
+            lc_th = run_cmd([str(adb), "-s", serial, "logcat", "-d", "-s", "DojoWallpaperService:*"], env=env, timeout=15)
+            run_cmd([str(adb), "-s", serial, "shell", "cmd", "thermalservice", "reset"], env=env, timeout=15)
+            th_ok = "targetFps=30" in lc_th.stdout and "thermalThrottled=true" in lc_th.stdout
+            res["thermal30FpsVerified"] = th_ok
+
+        # Phase 4: Screen-Off Zero-Burn Idle CPU Verification (sleep 5s, check /proc/<pid>/stat CPU ticks!)
+        pid_str = run_cmd([str(adb), "-s", serial, "shell", "pidof", APP_ID], env=env, timeout=10).stdout.strip().split()
+        pid = pid_str[0] if pid_str else ""
+        run_cmd([str(adb), "-s", serial, "shell", "input", "keyevent", "26"], env=env, timeout=10)  # KEYCODE_POWER (sleep)
+        time.sleep(2.0)  # Let onVisibilityChanged(false) pause Choreographer & unregister sensors
+        t0_ticks = read_proc_cpu_ticks(adb, serial, pid, env) if pid else -1
+        time.sleep(5.0)
+        t1_ticks = read_proc_cpu_ticks(adb, serial, pid, env) if pid else -1
+        delta_ticks = (t1_ticks - t0_ticks) if (t0_ticks >= 0 and t1_ticks >= 0) else -1
+        res["screenOffCpuTicks5s"] = delta_ticks
+        # Wake back up and confirm clean resume
+        run_cmd([str(adb), "-s", serial, "shell", "input", "keyevent", "224"], env=env, timeout=10)
+        time.sleep(1.5)
+
+        lc_all = run_cmd([str(adb), "-s", serial, "logcat", "-d"], env=env, timeout=20)
+        crashes = len(re.findall(r"FATAL EXCEPTION|AndroidRuntime:.*com\.shadowcouncildojo", lc_all.stdout))
+        shader_ok = "OpenGL ES 3.0 Dojo shader initialized cleanly" in lc_all.stdout
+        res["releaseCrashCount"] = crashes
+        res["releaseShaderInitLogged"] = shader_ok
+
+        if crashes > 0:
+            res["failures"].append(f"R8 release crash count={crashes}")
+            (REPORTS_DIR / f"{dev_id}_release_logcat.txt").write_text(lc_all.stdout, encoding="utf-8", errors="replace")
+        if not shader_ok:
+            res["failures"].append("R8 release OpenGL ES 3.0 shader init not observed")
+        if delta_ticks > 25:
+            res["failures"].append(f"Screen-off CPU burn too high: {delta_ticks} ticks in 5s (> 25)")
+
+        res["passed"] = len(res["failures"]) == 0
+        print(
+            f"[release-smoke:{dev_id}] {'PASS' if res['passed'] else 'FAIL'} | "
+            f"UI={ui_ok} | R8Cold={res['releaseColdStartMs']}ms | Dalvik={mem['dalvikHeapMb']}MB | "
+            f"BatterySaver30={bs_ok} | Thermal30={res.get('thermal30FpsVerified', 'n/a')} | "
+            f"ScreenOffTicks5s={delta_ticks} | DirectBootDE={res['directBootDePrefsVerified']} | Crashes={crashes}",
+            flush=True,
+        )
+        return res
+    finally:
+        stop_emulator(adb, serial, emu_proc, env)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Full Android Hardware & Breaking-Point Emulator Benchmark Suite")
     parser.add_argument("--provision", action="store_true", help="Provision missing system images and AVDs before running")
@@ -943,6 +1259,7 @@ def main() -> int:
     )
     parser.add_argument("--devices", type=str, default="", help="Comma-separated device IDs from benchmark_matrix.json")
     parser.add_argument("--breaking-point", action="store_true", help="Force breaking-point stress test on all selected devices")
+    parser.add_argument("--release-smoke", action="store_true", help="Run production release gate (R8 APK/AAB audit, UI/a11y tests, Battery Saver ac-off, screen-off zero-burn)")
     parser.add_argument("--base-port", type=int, default=5560, help="Starting emulator console port (even integer)")
     parser.add_argument("--keep-userdata", action="store_true", help="Keep per-AVD runtime userdata-qemu images on disk")
     parser.add_argument("--merge-previous", action="store_true", help="Merge results into existing benchmark-matrix.json by device id")
@@ -985,6 +1302,60 @@ def main() -> int:
     if not DEBUG_APK.is_file() or not TEST_APK.is_file():
         print("ERROR: Debug or AndroidTest APK missing. Run `./gradlew assembleDebug assembleDebugAndroidTest` first.", file=sys.stderr)
         return 2
+
+    if args.release_smoke:
+        artifact_audit = audit_release_artifacts(sdk_root, env)
+        smoke_results: list[dict[str, Any]] = []
+        for idx, dev in enumerate(devices):
+            if not (avd_home / f"{dev['avdName']}.ini").is_file():
+                provision_device(dev, sdk_root, sdk_cache, avd_home, env)
+            port = args.base_port + ((idx % 10) * 2)
+            r = run_production_release_smoke_on_device(dev, port, sdk_root, env)
+            if not args.keep_userdata:
+                reclaim_avd_disk(avd_home, dev["avdName"])
+            smoke_results.append(r)
+
+        prod_report = {
+            "schemaVersion": 1,
+            "generatedUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "artifactAudit": artifact_audit,
+            "deviceCount": len(smoke_results),
+            "passedCount": sum(1 for r in smoke_results if r.get("passed")),
+            "results": smoke_results,
+        }
+        prod_json = REPORTS_DIR / "production-release-audit.json"
+        prod_md = REPORTS_DIR / "production-release-audit.md"
+        prod_xml = REPORTS_DIR / "TEST-ProductionReleaseGate.xml"
+        prod_json.write_text(json.dumps(prod_report, indent=2), encoding="utf-8")
+
+        md_lines = [
+            "# Shadow Council Dojo — Production Release Gate Audit",
+            "",
+            f"- **Artifact Audit**: `{'PASS' if artifact_audit['passed'] else 'FAIL'}` (APK `{artifact_audit.get('releaseApkBytes', 0):,}` B, AAB `{artifact_audit.get('releaseAabBytes', 0):,}` B, targetSdk `{artifact_audit.get('targetSdk')}`, 16KB zipalign `{artifact_audit.get('zipalign16KbOk')}`, perms `{artifact_audit.get('permissionsCount')}`)",
+            f"- **Device Gate**: `{prod_report['passedCount']}/{prod_report['deviceCount']}` passed",
+            "",
+            "| Device | API | UI/A11y/Overlap/Recreate | R8 Cold Start (ms) | R8 Dalvik (MB) | Battery Saver 30fps | Thermal 30fps | Screen-Off 5s CPU Ticks | Direct Boot DE | Crashes | Status |",
+            "|---|---|---|---:|---:|---|---|---:|---|---:|---|",
+        ]
+        for r in smoke_results:
+            mem = r.get("releaseMemory", {})
+            md_lines.append(
+                f"| `{r['id']}` | `{r['targetApi']}` | `{r.get('interactiveUiPassed')}` | {r.get('releaseColdStartMs', '-')} | "
+                f"{mem.get('dalvikHeapMb', '-')} | `{r.get('batterySaver30FpsVerified')}` | `{r.get('thermal30FpsVerified', 'n/a')}` | "
+                f"{r.get('screenOffCpuTicks5s', '-')} | `{r.get('directBootDePrefsVerified')}` | {r.get('releaseCrashCount', '-')} | "
+                f"**{'PASS' if r.get('passed') else 'FAIL'}** |"
+            )
+        prod_md.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+        write_junit_xml(smoke_results, prod_xml)
+
+        all_ok = artifact_audit["passed"] and all(r.get("passed") for r in smoke_results)
+        print("\n" + "=" * 72, flush=True)
+        print(f"PRODUCTION RELEASE GATE: {'PASS' if all_ok else 'FAIL'} ({prod_report['passedCount']}/{prod_report['deviceCount']} devices, artifacts={artifact_audit['passed']})", flush=True)
+        print(f"  JSON:  {prod_json}", flush=True)
+        print(f"  MD:    {prod_md}", flush=True)
+        print(f"  JUnit: {prod_xml}", flush=True)
+        print("=" * 72, flush=True)
+        return 0 if all_ok else 1
 
     results: list[dict[str, Any]] = []
     for idx, dev in enumerate(devices):

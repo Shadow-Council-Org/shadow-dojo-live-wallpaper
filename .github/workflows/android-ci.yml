@@ -45,8 +45,8 @@ jobs:
       - name: Run unit, contract & security tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
-      - name: Run full API-level lint, release vital lint & assemble debug + test APKs
-        run: ./gradlew lintDebug lintVitalRelease assembleDebug assembleDebugAndroidTest --no-daemon
+      - name: Run zero-warning lint, release vital lint, debug + test APKs & release AAB
+        run: ./gradlew lintDebug lintVitalRelease assembleDebug assembleDebugAndroidTest bundleRelease --no-daemon
 
       - name: Upload test results
         if: always()

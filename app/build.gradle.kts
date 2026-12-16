@@ -27,15 +27,22 @@ val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank()
 
 android {
     namespace = "com.shadowcouncildojo.livewallpaper"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.shadowcouncildojo.livewallpaper"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 3
         versionName = "1.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    lint {
+        abortOnError = true
+        warningsAsErrors = true
+        checkReleaseBuilds = true
+        disable += "GradleDependency"
     }
 
     // Reproducible & privacy-hardened release packaging: no Play dependency block or VCS leak
@@ -106,8 +113,8 @@ dependencies {
     // Zero third-party runtime dependencies: pure Android SDK + OpenGL ES 3.0
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test:runner:1.6.1")
-    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
 }
 
 val benchmarkPython: String = System.getenv("DOJO_BENCH_PYTHON")
@@ -158,5 +165,20 @@ tasks.register<Exec>("benchmarkHardwareExpansion") {
         "tools/emulator_benchmark_matrix.py",
         "--suite", "hardware_expansion,gpu_backends",
         "--merge-previous"
+    )
+}
+
+tasks.register<Exec>("verifyProductionRelease") {
+    group = "verification"
+    description = "Full production release gate: R8 signed APK + AAB artifact audit, interactive UI/a11y/rotation tests, ac-off Battery Saver, Thermal, Direct Boot DE storage, and screen-off zero-burn verification."
+    dependsOn("testDebugUnitTest", "lintDebug", "lintVitalRelease", "assembleDebug", "assembleDebugAndroidTest", "assembleRelease", "bundleRelease")
+    workingDir = rootProject.projectDir
+    val deviceFilter = (project.findProperty("benchmarkDevices") as String?)?.trim().orEmpty()
+        .ifEmpty { "api26_pixel2,hw_small_phone_lowram,hw_ps16k_flagship,api36_pixel9proxl" }
+    commandLine(
+        benchmarkPython,
+        "tools/emulator_benchmark_matrix.py",
+        "--devices", deviceFilter,
+        "--release-smoke"
     )
 }

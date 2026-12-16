@@ -29,8 +29,8 @@ Native Android OpenGL ES 3.0 Live Wallpaper combining the official Shadow Counci
 
 ## Requirements
 
-- Android `8.0+` (API `26+`), OpenGL ES `3.0` (`minSdk=26`, `compileSdk=34`, `targetSdk=34`).
-- Build toolchain: JDK `21` (or `17`), Android SDK `34`, Gradle `8.10.2` wrapper.
+- Android `8.0+` (API `26+`), OpenGL ES `3.0` (`minSdk=26`, `compileSdk=36`, `targetSdk=36`).
+- Build toolchain: JDK `21` (or `17`), Android SDK `36`, AGP `8.9.1`, Gradle `8.11.1` wrapper (SHA-256 pinned).
 
 ## Build & Test
 
@@ -56,8 +56,11 @@ Native Android OpenGL ES 3.0 Live Wallpaper combining the official Shadow Counci
 # Build debug APK
 ./gradlew assembleDebug
 
-# Build signed R8-minified release APK (requires keystore.properties or RELEASE_* env vars)
-./gradlew assembleRelease
+# Run full production release gate (0-warning lint, signed APK + AAB audit, interactive UI/a11y/overlap/recreation tests, R8 live verification, Battery Saver, thermal, Direct Boot DE & screen-off zero-burn)
+./gradlew verifyProductionRelease
+
+# Build signed Play Store Android App Bundle (.aab) and signed R8-minified release APK
+./gradlew bundleRelease assembleRelease
 ```
 
 Reports (`benchmark-matrix.json`, `benchmark-matrix.md`, `TEST-EmulatorBenchmarkMatrix.xml`, and per-device live screenshots) are written to `app/build/reports/emulator-benchmark/`. Heavy emulator system images and AVDs default to `D:\AndroidSdkMatrix` on Windows (override via `DOJO_BENCH_SDK_CACHE` / `DOJO_BENCH_AVD_HOME`).

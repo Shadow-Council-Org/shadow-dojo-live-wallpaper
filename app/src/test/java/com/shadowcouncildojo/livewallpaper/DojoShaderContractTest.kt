@@ -89,10 +89,18 @@ class DojoShaderContractTest {
         assertTrue("WallpaperService must require BIND_WALLPAPER", manifest.contains("android:permission=\"android.permission.BIND_WALLPAPER\""))
         assertTrue("WallpaperService must support Direct Boot", manifest.contains("android:directBootAware=\"true\""))
         assertFalse("MainActivity must not lock portrait on Android 16+ large screens", manifest.contains("screenOrientation=\"portrait\""))
-        // Android 13+ adaptive + monochrome Material You icon exists
-        val adaptiveIcon = listOf(File("src/main/res/mipmap-anydpi-v26/ic_launcher.xml"), File("app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"))
+        // Android 13+ adaptive + monochrome Material You icon exists in minSdk-26 clean mipmap-anydpi
+        val adaptiveIcon = listOf(File("src/main/res/mipmap-anydpi/ic_launcher.xml"), File("app/src/main/res/mipmap-anydpi/ic_launcher.xml"))
             .first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue("Adaptive icon must include monochrome layer for Material You", adaptiveIcon.contains("<monochrome"))
+        assertTrue(
+            "Wallpaper thumb must live in drawable-nodpi (no density scaling artifacts)",
+            File("src/main/res/drawable-nodpi/wallpaper_thumb.webp").isFile ||
+                File("app/src/main/res/drawable-nodpi/wallpaper_thumb.webp").isFile
+        )
+        // Google Play 2026 targetSdk >= 36 & strict zero-warning lint enforcement
+        assertTrue("targetSdk must be >= 36 for Google Play production", Regex("""targetSdk\s*=\s*(3[6-9]|[4-9]\d)""").containsMatchIn(gradle))
+        assertTrue("Lint must enforce warningsAsErrors = true", gradle.contains("warningsAsErrors = true"))
         // Choreographer VSync + EGL_CONTEXT_LOST auto-recovery + thermal listener + onZoomChanged present
         val svc = listOf(
             File("src/main/java/com/shadowcouncildojo/livewallpaper/DojoWallpaperService.kt"),

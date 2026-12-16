@@ -164,7 +164,6 @@ class DojoWallpaperService : WallpaperService() {
             }
         }
 
-        @android.annotation.TargetApi(Build.VERSION_CODES.O_MR1)
         override fun onComputeColors(): WallpaperColors? {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
             val c = WallpaperSettings.computeThemeColors(renderer.settings)

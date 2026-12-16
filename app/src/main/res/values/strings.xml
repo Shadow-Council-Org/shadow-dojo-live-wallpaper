@@ -3,4 +3,42 @@
     <string name="app_name">Shadow Council Dojo</string>
     <string name="wallpaper_label">Shadow Council Dojo — Aurora Oni</string>
     <string name="wallpaper_description">Aurora Borealis Oni mask, purple Dojo sanctuary, rising volumetric smoke, and Satsui no Hadou OpenGL ES 3.0 live wallpaper.</string>
+
+    <string name="header_brand">SHADOW COUNCIL DOJO</string>
+    <string name="header_title">Aurora Oni Live Wallpaper</string>
+    <string name="btn_reset">Reset</string>
+    <string name="cd_reset">Reset all wallpaper settings to Dojo Default</string>
+    <string name="cd_preview">Live OpenGL ES 3.0 wallpaper preview. Tap to trigger ripple.</string>
+    <string name="btn_lock_guide">Lock Guide</string>
+    <string name="cd_lock_guide">Toggle Pixel Lock Screen clock and fingerprint alignment guide</string>
+    <string name="btn_set_live_wallpaper">Set as Live Wallpaper</string>
+    <string name="lock_guide_clock_sample" translatable="false">12:00</string>
+
+    <string name="section_presets">PRESETS</string>
+    <string name="preset_dojo_default">Dojo Default</string>
+    <string name="preset_satsui">Satsui</string>
+    <string name="preset_aurora">Aurora</string>
+    <string name="preset_amoled">AMOLED</string>
+
+    <string name="section_live_glsl">LIVE GLSL PARAMETERS</string>
+    <string name="slider_aurora_intensity">Aurora Borealis Intensity</string>
+    <string name="slider_aurora_teal">Aurora Teal-Violet Blend</string>
+    <string name="slider_mask_crispness">Aurora Mask Crispness</string>
+    <string name="slider_ray_reach">Aurora Curtain Ray Reach</string>
+    <string name="slider_smoke_density">Smokey Shader Density</string>
+    <string name="slider_satsui_aura">Background Satsui Aura</string>
+    <string name="slider_mask_scale">Dojo Mask Scale</string>
+    <string name="slider_mask_y">Mask Vertical Position</string>
+    <string name="slider_eye_glow">Eye Glow Intensity</string>
+    <string name="slider_parallax_strength">Gyro Parallax Strength</string>
+    <string name="percent_format" translatable="false">%1$d%%</string>
+
+    <string name="section_atmosphere_perf">ATMOSPHERE, SENSORS &amp; PERFORMANCE</string>
+    <string name="toggle_drifting_leaves">Website Drifting Leaves</string>
+    <string name="toggle_satsui_embers">Satsui Rising Embers</string>
+    <string name="toggle_gyro_parallax">Gyro Tilt Parallax</string>
+    <string name="fps_cap_caption">Frame Rate Cap (Auto drops to 30 on Battery Saver / Thermal)</string>
+    <string name="fps_auto">Auto</string>
+    <string name="fps_60">60 FPS</string>
+    <string name="fps_30">30 FPS</string>
 </resources>
