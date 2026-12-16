@@ -1,7 +1,60 @@
 package com.shadowcouncildojo.livewallpaper
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+
+/**
+ * Maps raw Android WallpaperService launcher offsets onto a centered [0, 1] viewport pan.
+ *
+ * AOSP Launcher3 / Pixel Launcher enforces MIN_PARALLAX_PAGE_SPAN = 4, sending
+ * xOffset=0.0f and xOffsetStep=0.33333334f even when only a single home screen exists.
+ * Tracking the observed live offset span guarantees a single-screen launcher always
+ * renders the exact center (0.5f) while multi-screen setups glide smoothly without jumps
+ * and stay symmetrically centered around 0.5f.
+ */
+class WallpaperOffsetMapper {
+    private var initialized = false
+    private var minObservedX = 0f
+    private var maxObservedX = 0f
+    private var lastStep = Float.NaN
+
+    fun reset() {
+        initialized = false
+        minObservedX = 0f
+        maxObservedX = 0f
+        lastStep = Float.NaN
+    }
+
+    fun map(
+        xOffset: Float,
+        xOffsetStep: Float,
+        isPreview: Boolean,
+        isVisible: Boolean
+    ): Float {
+        if (isPreview || !xOffset.isFinite() || !xOffsetStep.isFinite() || xOffsetStep <= 0f) {
+            return 0.5f
+        }
+        val x = xOffset.coerceIn(0f, 1f)
+        if (!initialized || abs(xOffsetStep - lastStep) > 0.001f) {
+            initialized = true
+            minObservedX = x
+            maxObservedX = x
+            lastStep = xOffsetStep
+            return 0.5f
+        }
+        if (isVisible) {
+            if (x < minObservedX) minObservedX = x
+            if (x > maxObservedX) maxObservedX = x
+        }
+        val span = maxObservedX - minObservedX
+        if (span < 0.005f) {
+            return 0.5f
+        }
+        val mid = (minObservedX + maxObservedX) * 0.5f
+        return (0.5f + (x - mid)).coerceIn(0f, 1f)
+    }
+}
 
 /**
  * Pure deterministic animation state stepper (JVM unit-testable, zero Android framework deps).

@@ -38,6 +38,7 @@ class DojoWallpaperService : WallpaperService() {
         SharedPreferences.OnSharedPreferenceChangeListener {
 
         private val renderer = DojoShaderRenderer(applicationContext)
+        private val offsetMapper = WallpaperOffsetMapper()
         private val sensorManager by lazy {
             getSystemService(Context.SENSOR_SERVICE) as SensorManager
         }
@@ -111,8 +112,12 @@ class DojoWallpaperService : WallpaperService() {
             yPixelOffset: Int
         ) {
             super.onOffsetsChanged(xOffset, yOffset, xOffsetStep, yOffsetStep, xPixelOffset, yPixelOffset)
-            // Single-page launcher / Lock Screen / Preview sends xOffset=0 or NaN with xOffsetStep<=0 -> keep centered (0.5)
-            val effective = if (xOffset.isNaN() || xOffsetStep <= 0f) 0.5f else xOffset
+            val effective = offsetMapper.map(
+                xOffset = xOffset,
+                xOffsetStep = xOffsetStep,
+                isPreview = isPreview,
+                isVisible = engineVisible
+            )
             renderer.sim.setSwipe(effective)
         }
 
