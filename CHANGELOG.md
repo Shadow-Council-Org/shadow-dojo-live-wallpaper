@@ -2,6 +2,19 @@
 
 All notable changes to **Shadow Council Dojo — Aurora Oni Live Wallpaper** are documented in this file.
 
+## [1.2.0] - 2026-12-16
+
+### Added — Flagship Android System Parity
+- **True VSync `Choreographer` EGL Loop + Self-Healing Recovery:** Replaced manual sleep loop with `ChoreographerEglLoop` on a dedicated `HandlerThread("DojoWallpaperGL")` with automatic exponential-backoff recovery from `EGL_CONTEXT_LOST` / `EGL_BAD_CONTEXT` / `EGL_BAD_SURFACE` (`up to 5 attempts`).
+- **Direct Boot Support (`directBootAware="true"`):** Migrated `SettingsStore` to `createDeviceProtectedStorageContext()` with automatic one-time unlocked migration via `moveSharedPreferencesFrom()`, ensuring saved user preferences render immediately after reboot prior to PIN unlock.
+- **Android 10–16 OS Lifecycle Hooks:** Added `PowerManager.OnThermalStatusChangedListener` (auto-throttling to `30 fps` at `THERMAL_STATUS_MODERATE+`), `onZoomChanged(zoom)` depth camera push + mask counter-scale, `onCommand` (`COMMAND_TAP`, `keyguardgoingaway`, `wakingup`, `goingtosleep`) wake/unlock flares, and dynamic Material You `onComputeColors()` + `notifyColorsChanged()`.
+- **4-Rotation Gyro & Foldable/Tablet Framing:** Added `rotationQuarterTurns` (`0°/90°/180°/270°`) axis remapping to `GyroTiltTracker`, foldable/tablet aspect-safe cover framing (`viewSpanX` up to `0.96`, width-clamped mask scale), and zero-FBM violet-teal default touch ripples.
+- **Settings Studio Polish & Material You Monochrome Icon:** Added toggleable centered **Lock Guide** overlay (`date + clock + fingerprint ring`), active preset chip highlighting, `Gyro Parallax Strength` (`0%–200%`), `Frame Rate Cap` (`Auto / 60 FPS / 30 FPS`), tactile haptics, and Android 13+ `<adaptive-icon>` with `<monochrome>` launcher icon.
+- **11-Device Android Emulator Benchmark Suite (`API 26..36`):** Added `DojoDeviceBenchmarkTest` (native-resolution OpenGL ES 3.0 multi-preset benchmark, `glReadPixels` visual sanity, Direct Boot, EGL recovery), `BenchmarkMatrixContractTest`, `tools/benchmark_matrix.json`, `tools/emulator_benchmark_matrix.py`, and Gradle tasks `provisionBenchmarkEmulators` + `benchmarkEmulatorMatrix` (`11/11` supported Android devices verified from Android 8.0 through Android 16 across phones, tablet, and foldable).
+
+### Fixed
+- **Android 8.0–9.0 (`API 26..28`) Crash Fix:** Replaced API 29 `SeekBar.minHeight` (`ProgressBar.setMinHeight`) with API 1 `View.minimumHeight`, guarded `onComputeColors()` / `notifyColorsChanged()` for API 27+, added `EGL_OPENGL_ES2_BIT` fallback for ES 3.0 config selection, and enabled full `lintDebug` in GitHub Actions CI.
+
 ## [1.1.0] - 2026-12-15
 
 ### Performance

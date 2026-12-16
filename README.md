@@ -71,7 +71,7 @@ keyPassword=YOUR_KEY_PASSWORD
 ## Install via ADB
 
 ```bash
-adb install -r shadow-dojo-live-wallpaper-v1.0.0.apk
+adb install -r shadow-dojo-live-wallpaper-v1.2.0.apk
 ```
 
 Open **Shadow Council Dojo** from your app drawer and tap **Set as Live Wallpaper**.
