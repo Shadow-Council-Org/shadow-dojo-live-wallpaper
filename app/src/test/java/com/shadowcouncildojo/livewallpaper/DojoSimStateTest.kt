@@ -129,4 +129,84 @@ class DojoSimStateTest {
         // User removes pages -> launcher step changes to 1/3 -> immediately re-centers
         assertEquals(0.5f, mapper.map(0.0f, 1f / 3f, isPreview = false, isVisible = true), 1e-5f)
     }
+
+    private fun quatFromAxisAngle(ax: Float, ay: Float, az: Float, angleRad: Float): FloatArray {
+        val len = kotlin.math.sqrt(ax * ax + ay * ay + az * az)
+        val half = angleRad * 0.5f
+        val s = kotlin.math.sin(half) / len
+        return floatArrayOf(kotlin.math.cos(half), ax * s, ay * s, az * s)
+    }
+
+    private fun quatMul(a: FloatArray, b: FloatArray): FloatArray = floatArrayOf(
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+        a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]
+    )
+
+    @Test
+    fun gyroTiltIsGimbalLockFreeAtUpright90DegPosture() {
+        // Regression: Euler getOrientation() suffered gimbal lock when holding phone upright at 90 deg pitch
+        val tracker = GyroTiltTracker()
+        val upright90 = quatFromAxisAngle(1f, 0f, 0f, (Math.PI / 2.0).toFloat())
+        val (x0, y0) = tracker.updateQuaternion(upright90[0], upright90[1], upright90[2], upright90[3], 0f)
+        assertEquals(0.0f, x0, 1e-5f)
+        assertEquals(0.0f, y0, 1e-5f)
+
+        // Gentle 8-degree turn around device local +Y while held completely upright
+        val yaw8 = quatFromAxisAngle(0f, 1f, 0f, Math.toRadians(8.0).toFloat())
+        val turned = quatMul(upright90, yaw8)
+        val (x1, y1) = tracker.updateQuaternion(turned[0], turned[1], turned[2], turned[3], 0.02f)
+        assertTrue("Expected noticeable smooth horizontal tilt (>0.45) at 8 deg, got $x1", x1 > 0.45f && x1 < 0.85f)
+        assertEquals(0.0f, y1, 0.02f)
+
+        // Gentle 8-degree pitch around device local +X while held upright
+        val pitch8 = quatFromAxisAngle(1f, 0f, 0f, Math.toRadians(8.0).toFloat())
+        val pitched = quatMul(upright90, pitch8)
+        tracker.reset()
+        tracker.updateQuaternion(upright90[0], upright90[1], upright90[2], upright90[3], 0f)
+        val (x2, y2) = tracker.updateQuaternion(pitched[0], pitched[1], pitched[2], pitched[3], 0.02f)
+        assertEquals(0.0f, x2, 0.02f)
+        assertTrue("Expected noticeable smooth vertical tilt (>0.45) at 8 deg, got $y2", y2 > 0.45f && y2 < 0.85f)
+    }
+
+    @Test
+    fun gyroTiltHandlesAntipodalQuaternionSignWithoutJump() {
+        val tracker = GyroTiltTracker()
+        val base = quatFromAxisAngle(1f, 0f, 0f, Math.toRadians(65.0).toFloat())
+        tracker.updateQuaternion(base[0], base[1], base[2], base[3], 0f)
+        // Negated quaternion (-q) represents identical 3D orientation and must yield (0, 0)
+        val (x, y) = tracker.updateQuaternion(-base[0], -base[1], -base[2], -base[3], 0.02f)
+        assertEquals(0.0f, x, 1e-4f)
+        assertEquals(0.0f, y, 1e-4f)
+    }
+
+    @Test
+    fun gyroTiltSmoothlyRecentersWhenHoldingNewPosture() {
+        val tracker = GyroTiltTracker(recenterTauSec = 4.0f)
+        val base = quatFromAxisAngle(1f, 0f, 0f, Math.toRadians(60.0).toFloat())
+        val tilted = quatMul(base, quatFromAxisAngle(0f, 1f, 0f, Math.toRadians(12.0).toFloat()))
+        tracker.updateQuaternion(base[0], base[1], base[2], base[3], 0f)
+
+        val (initialX, _) = tracker.updateQuaternion(tilted[0], tilted[1], tilted[2], tilted[3], 0.02f)
+        assertTrue(initialX > 0.65f)
+
+        // Hold tilted steady for 12 seconds at 50Hz -> gently re-centers toward neutral
+        var lastX = initialX
+        repeat(600) {
+            lastX = tracker.updateQuaternion(tilted[0], tilted[1], tilted[2], tilted[3], 0.02f).first
+        }
+        assertTrue("Expected steady posture to recenter (<0.12), got $lastX", kotlin.math.abs(lastX) < 0.12f)
+    }
+
+    @Test
+    fun gravityFallbackComputesBoundedTiltAndRecenters() {
+        val tracker = GyroTiltTracker(recenterTauSec = 4.0f)
+        val (x0, y0) = tracker.updateGravity(0f, 8.5f, 4.9f, 0f)
+        assertEquals(0.0f, x0, 1e-5f)
+        assertEquals(0.0f, y0, 1e-5f)
+
+        val (x1, _) = tracker.updateGravity(2.0f, 8.2f, 4.9f, 0.02f)
+        assertTrue("Expected positive tilt on gravity shift, got $x1", x1 > 0.35f && x1 < 1.0f)
+    }
 }

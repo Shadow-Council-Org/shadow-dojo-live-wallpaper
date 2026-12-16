@@ -48,8 +48,8 @@ class DojoShaderContractTest {
         assertFalse(frag.contains("uSmokeR"))
         // No rectangular sky clipping box
         assertFalse(frag.contains("inMaskBounds"))
-        // Mask remains locked rock-steady (no vertical bobbing or tilt drift)
-        assertTrue(frag.contains("vec2 maskCenterUv = vec2(0.5, 1.0 - uMaskY);"))
+        // Mask has zero idle uTime bobbing when still, and subtle gyro parallax when phone tilts
+        assertTrue(frag.contains("vec2 maskCenterUv = vec2(0.5 - uTilt.x * 0.018, 1.0 - uMaskY + uTilt.y * 0.014);"))
         // Smoke stays cleanly behind black bottom silhouettes
         assertTrue(frag.contains("openBehindSil"))
     }

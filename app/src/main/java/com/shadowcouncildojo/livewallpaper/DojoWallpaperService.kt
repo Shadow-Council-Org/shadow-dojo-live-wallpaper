@@ -20,7 +20,6 @@ import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.MotionEvent
 import android.view.SurfaceHolder
-import kotlin.math.atan2
 
 /**
  * Native Android Live WallpaperService running dedicated EGL14 OpenGL ES 3.0 rendering.
@@ -39,16 +38,15 @@ class DojoWallpaperService : WallpaperService() {
 
         private val renderer = DojoShaderRenderer(applicationContext)
         private val offsetMapper = WallpaperOffsetMapper()
+        private val tiltTracker = GyroTiltTracker()
         private val sensorManager by lazy {
             getSystemService(Context.SENSOR_SERVICE) as SensorManager
         }
         private val powerManager by lazy {
             getSystemService(Context.POWER_SERVICE) as PowerManager
         }
-        private val rotationMatrix = FloatArray(9)
-        private val orientationAngles = FloatArray(3)
-        private var basePitch = Float.NaN
-        private var baseRoll = Float.NaN
+        private val quatBuf = FloatArray(4)
+        private var lastSensorNs: Long = 0L
 
         private var renderThread: EglRenderThread? = null
         private var surfaceReady = false
@@ -144,15 +142,23 @@ class DojoWallpaperService : WallpaperService() {
 
         override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
             if (sp != null) {
-                renderer.settings = SettingsStore.loadFrom(sp)
+                val updated = SettingsStore.loadFrom(sp)
+                val prevGyro = renderer.settings.gyroParallax
+                renderer.settings = updated
+                if (engineVisible && updated.gyroParallax != prevGyro) {
+                    if (updated.gyroParallax) registerTiltSensor() else unregisterTiltSensor()
+                }
             }
         }
 
         private fun registerTiltSensor() {
+            unregisterTiltSensor()
             if (!renderer.settings.gyroParallax) return
-            basePitch = Float.NaN
-            baseRoll = Float.NaN
-            val rot = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            tiltTracker.reset()
+            lastSensorNs = 0L
+            // Prefer GAME_ROTATION_VECTOR (IMU gyro+accel fusion, zero magnetometer drift/jumps)
+            val rot = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+                ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
                 ?: sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
                 ?: return
             sensorManager.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME)
@@ -160,34 +166,28 @@ class DojoWallpaperService : WallpaperService() {
 
         private fun unregisterTiltSensor() {
             sensorManager.unregisterListener(this)
+            lastSensorNs = 0L
         }
 
         override fun onSensorChanged(event: SensorEvent) {
             if (!renderer.settings.gyroParallax) return
-            val pitch: Float
-            val roll: Float
-            if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
-                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                SensorManager.getOrientation(rotationMatrix, orientationAngles)
-                pitch = orientationAngles[1]
-                roll = orientationAngles[2]
+            val dtSec = if (lastSensorNs == 0L) {
+                0f
             } else {
-                val gx = event.values[0]
-                val gy = event.values[1]
-                val gz = event.values[2]
-                roll = atan2(gx, gz)
-                pitch = atan2(gy, gz)
+                ((event.timestamp - lastSensorNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
             }
-            if (basePitch.isNaN()) {
-                basePitch = pitch
-                baseRoll = roll
-            } else {
-                // Slow drift re-centering so natural posture changes re-zero smoothly
-                basePitch += (pitch - basePitch) * 0.008f
-                baseRoll += (roll - baseRoll) * 0.008f
+            lastSensorNs = event.timestamp
+
+            val (nx, ny) = when (event.sensor.type) {
+                Sensor.TYPE_GAME_ROTATION_VECTOR,
+                Sensor.TYPE_ROTATION_VECTOR -> {
+                    SensorManager.getQuaternionFromVector(quatBuf, event.values)
+                    tiltTracker.updateQuaternion(quatBuf[0], quatBuf[1], quatBuf[2], quatBuf[3], dtSec)
+                }
+                else -> {
+                    tiltTracker.updateGravity(event.values[0], event.values[1], event.values[2], dtSec)
+                }
             }
-            val nx = ((roll - baseRoll) / 0.42f).coerceIn(-1f, 1f)
-            val ny = ((pitch - basePitch) / 0.42f).coerceIn(-1f, 1f)
             renderer.sim.setTiltTarget(nx, ny)
         }
 

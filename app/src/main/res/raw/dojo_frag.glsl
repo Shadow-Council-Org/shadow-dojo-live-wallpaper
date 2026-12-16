@@ -320,8 +320,8 @@ void main() {
   float viewSpanX = clamp(aspect / bgAspect * 1.42, 0.38, 0.62);
   float panX = mix(0.02, 1.0 - viewSpanX - 0.02, uSwipe);
   vec2 bgUv = vec2(
-    panX + ((uv.x - 0.5) / breathe + 0.5) * viewSpanX + sway.x + uTilt.x * 0.024,
-    1.0 - clamp(((uv.y - 0.5) / breathe + 0.5) * 0.94 + 0.03 + sway.y - uTilt.y * 0.014, 0.002, 0.998)
+    panX + ((uv.x - 0.5) / breathe + 0.5) * viewSpanX + sway.x + uTilt.x * 0.028,
+    1.0 - clamp(((uv.y - 0.5) / breathe + 0.5) * 0.94 + 0.03 + sway.y - uTilt.y * 0.018, 0.002, 0.998)
   );
   bgUv.x = clamp(bgUv.x, 0.002, 0.998);
 
@@ -337,11 +337,11 @@ void main() {
   bgCol += vec3(0.28, 0.08, 0.54) * valleyBand * 0.22 * valleyPulse * (1.0 - uAmoled * 0.55);
 
   // Live twinkling cosmic stars in open sky
-  float stars = evalStars(uv + vec2(uSwipe * 0.08 + uTilt.x * 0.006, -uTilt.y * 0.004), uTime);
+  float stars = evalStars(uv + vec2(uSwipe * 0.08 + uTilt.x * 0.016, -uTilt.y * 0.010), uTime);
   bgCol += vec3(0.88, 0.80, 1.0) * stars * skyOpen * smoothstep(0.32, 0.62, uv.y) * 0.65;
 
   // 3. Ambient Polar Aurora Curtains Flowing Into the Sky (occluded behind Torii gates & temple)
-  vec2 auroraUv = uv + vec2((uSwipe - 0.5) * 0.12 + uTilt.x * 0.015, -uTilt.y * 0.01);
+  vec2 auroraUv = uv + vec2((uSwipe - 0.5) * 0.12 + uTilt.x * 0.032, -uTilt.y * 0.020);
   vec3 ambientAurora = evalAurora(auroraUv, uTime, uAuroraTeal) * uAurora;
   float upperSkyMask = skyOpen * smoothstep(0.24, 0.50, uv.y);
   float floorReflMask = skyOpen * smoothstep(0.24, 0.04, uv.y) * 0.18;
@@ -359,9 +359,9 @@ void main() {
   bgCol += satsuiLight * uSatsui;
 
   // 5. Rising Volumetric Smoke Emerging UPWARD From the Black Silhouettes (Strictly Behind Black Parts!)
-  vec2 smokeUvBack = vec2(uv.x * aspect + (uSwipe - 0.5) * 0.25 + uTilt.x * 0.04, uv.y);
+  vec2 smokeUvBack = vec2(uv.x * aspect + (uSwipe - 0.5) * 0.25 + uTilt.x * 0.048, uv.y - uTilt.y * 0.022);
   vec2 smokeBack = evalSmokeField(smokeUvBack, uTime * 0.72, 2.6, 0.095);
-  vec2 smokeUvWisp = vec2(uv.x * aspect * 1.42 + uTime * 0.022 + uTilt.x * 0.07, uv.y * 1.32 + 1.7);
+  vec2 smokeUvWisp = vec2(uv.x * aspect * 1.42 + uTime * 0.022 + uTilt.x * 0.072, uv.y * 1.32 + 1.7 - uTilt.y * 0.032);
   vec2 smokeWisp = evalSmokeField(smokeUvWisp, uTime * 0.96, 3.6, 0.118);
 
   float openBehindSil = smoothstep(0.08, 0.45, skyOpen);
@@ -384,8 +384,8 @@ void main() {
   bgCol = mix(bgCol, smokeCol, smokeAmt * 0.86);
   bgCol += smokeCrest * smokeBack.y * riseBillow * openBehindSil * smokeScale * 0.22;
 
-  // 6. Rock-Steady Mask Anchor (Zero bobbing, zero tilt/swipe drift!)
-  vec2 maskCenterUv = vec2(0.5, 1.0 - uMaskY);
+  // 6. Mask Anchor (Zero idle bobbing when still; subtle gyro depth parallax when phone moves)
+  vec2 maskCenterUv = vec2(0.5 - uTilt.x * 0.018, 1.0 - uMaskY + uTilt.y * 0.014);
   vec2 maskCenterAspect = vec2((maskCenterUv.x - 0.5) * aspect, maskCenterUv.y - 0.5);
 
   float maskH = 0.385 * uMaskScale;
@@ -498,7 +498,7 @@ void main() {
 
   // 10. Website Drifting Dark Leaves
   if (uShowLeaves > 0.5) {
-    float leafOcc = evalLeaves(uv + vec2(uTilt.x * 0.03, 0.0), uTime);
+    float leafOcc = evalLeaves(uv + vec2(uTilt.x * 0.055, -uTilt.y * 0.028), uTime);
     col = mix(col, vec3(0.04, 0.015, 0.08), leafOcc * (1.0 - maskAlpha * 0.5));
   }
 
