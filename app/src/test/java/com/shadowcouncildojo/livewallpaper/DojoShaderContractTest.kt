@@ -26,7 +26,7 @@ class DojoShaderContractTest {
         assertTrue(frag.trimStart().startsWith("#version 300 es"))
 
         val requiredUniforms = listOf(
-            "uRes", "uTime", "uSwipe", "uTilt",
+            "uRes", "uTime", "uSwipe", "uZoom", "uTilt",
             "uSatsui", "uAurora", "uAuroraTeal", "uSmoke",
             "uMaskScale", "uMaskY", "uMaskDarken", "uMaskFx", "uEyeGlow",
             "uSurge", "uSurgeOrigin", "uStarPhase",
@@ -86,6 +86,22 @@ class DojoShaderContractTest {
         assertTrue("Android 12+ dataExtractionRules must be wired", manifest.contains("android:dataExtractionRules=\"@xml/data_extraction_rules\""))
         assertTrue("usesCleartextTraffic must be false", manifest.contains("android:usesCleartextTraffic=\"false\""))
         assertTrue("WallpaperService must require BIND_WALLPAPER", manifest.contains("android:permission=\"android.permission.BIND_WALLPAPER\""))
+        assertTrue("WallpaperService must support Direct Boot", manifest.contains("android:directBootAware=\"true\""))
+        assertFalse("MainActivity must not lock portrait on Android 16+ large screens", manifest.contains("screenOrientation=\"portrait\""))
+        // Android 13+ adaptive + monochrome Material You icon exists
+        val adaptiveIcon = listOf(File("src/main/res/mipmap-anydpi-v26/ic_launcher.xml"), File("app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"))
+            .first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue("Adaptive icon must include monochrome layer for Material You", adaptiveIcon.contains("<monochrome"))
+        // Choreographer VSync + EGL_CONTEXT_LOST auto-recovery + thermal listener + onZoomChanged present
+        val svc = listOf(
+            File("src/main/java/com/shadowcouncildojo/livewallpaper/DojoWallpaperService.kt"),
+            File("app/src/main/java/com/shadowcouncildojo/livewallpaper/DojoWallpaperService.kt")
+        ).first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue("Service must drive frames via Choreographer", svc.contains("Choreographer.getInstance()"))
+        assertTrue("Service must auto-recover on EGL_CONTEXT_LOST", svc.contains("scheduleRecovery()"))
+        assertTrue("Service must override onZoomChanged", svc.contains("override fun onZoomChanged("))
+        assertTrue("Service must listen to thermal status", svc.contains("OnThermalStatusChangedListener"))
+        assertTrue("Service must call notifyColorsChanged", svc.contains("notifyColorsChanged()"))
         // Android 12+ D2D exclusion file exists and blocks device-transfer
         val rules = listOf(File("src/main/res/xml/data_extraction_rules.xml"), File("app/src/main/res/xml/data_extraction_rules.xml"))
             .first { it.exists() }.readText(Charsets.UTF_8)

@@ -241,4 +241,49 @@ class DojoSimStateTest {
         assertEquals(2.0f, sim.surgeOriginX, 1e-5f)
         assertEquals(-2.0f, sim.surgeOriginY, 1e-5f)
     }
+
+    @Test
+    fun zoomAndUnlockFlareAnimateSmoothlyAndRejectNonFinite() {
+        val sim = DojoSimState(initialTime = 0f)
+        sim.setZoom(Float.NaN)
+        assertEquals(0.0f, sim.zoomTarget, 1e-5f)
+        sim.setZoom(1.0f)
+        repeat(40) { sim.step(0.02f, gyroEnabled = false) }
+        assertTrue("Expected zoomCur near 1.0, got ${sim.zoomCur}", sim.zoomCur > 0.95f)
+
+        sim.triggerUnlockFlare()
+        assertEquals(0.55f, sim.surge, 1e-5f)
+        repeat(30) { sim.step(0.02f, gyroEnabled = false) }
+        assertEquals(0.0f, sim.surge, 1e-5f)
+    }
+
+    @Test
+    fun gyroTiltRemapsAxesAcrossAllFourDisplayRotations() {
+        val upright = quatFromAxisAngle(1f, 0f, 0f, Math.toRadians(75.0).toFloat())
+        val yaw8 = quatMul(upright, quatFromAxisAngle(0f, 1f, 0f, Math.toRadians(8.0).toFloat()))
+
+        // ROTATION_0 (portrait): device +Y turn -> +tiltX
+        val t0 = GyroTiltTracker()
+        t0.updateQuaternion(upright[0], upright[1], upright[2], upright[3], 0f, 0)
+        t0.updateQuaternion(yaw8[0], yaw8[1], yaw8[2], yaw8[3], 0.02f, 0)
+        assertTrue(t0.tiltX > 0.45f)
+
+        // ROTATION_90 (landscape CCW): device +Y turn -> +tiltY
+        val t90 = GyroTiltTracker()
+        t90.updateQuaternion(upright[0], upright[1], upright[2], upright[3], 0f, 1)
+        t90.updateQuaternion(yaw8[0], yaw8[1], yaw8[2], yaw8[3], 0.02f, 1)
+        assertTrue("Expected +tiltY in ROTATION_90, got ${t90.tiltY}", t90.tiltY > 0.45f)
+
+        // ROTATION_180 (inverted): device +Y turn -> -tiltX
+        val t180 = GyroTiltTracker()
+        t180.updateQuaternion(upright[0], upright[1], upright[2], upright[3], 0f, 2)
+        t180.updateQuaternion(yaw8[0], yaw8[1], yaw8[2], yaw8[3], 0.02f, 2)
+        assertTrue("Expected -tiltX in ROTATION_180, got ${t180.tiltX}", t180.tiltX < -0.45f)
+
+        // ROTATION_270 (landscape CW): device +Y turn -> -tiltY
+        val t270 = GyroTiltTracker()
+        t270.updateQuaternion(upright[0], upright[1], upright[2], upright[3], 0f, 3)
+        t270.updateQuaternion(yaw8[0], yaw8[1], yaw8[2], yaw8[3], 0.02f, 3)
+        assertTrue("Expected -tiltY in ROTATION_270, got ${t270.tiltY}", t270.tiltY < -0.45f)
+    }
 }

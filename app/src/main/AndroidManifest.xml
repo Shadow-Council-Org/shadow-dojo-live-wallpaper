@@ -22,8 +22,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="@string/app_name"
-            android:screenOrientation="portrait">
+            android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -32,6 +31,7 @@
 
         <service
             android:name=".DojoWallpaperService"
+            android:directBootAware="true"
             android:exported="true"
             android:label="@string/wallpaper_label"
             android:permission="android.permission.BIND_WALLPAPER">

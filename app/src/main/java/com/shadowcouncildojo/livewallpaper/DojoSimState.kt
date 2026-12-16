@@ -44,9 +44,17 @@ class GyroTiltTracker(
 
     /**
      * Feed a unit quaternion (w, x, y, z) from TYPE_GAME_ROTATION_VECTOR or TYPE_ROTATION_VECTOR.
+     * [rotationQuarterTurns] remaps device axes to screen coordinates (0=ROTATION_0, 1=90, 2=180, 3=270).
      * Zero heap allocations: updates [tiltX] and [tiltY] in place in (-1, 1).
      */
-    fun updateQuaternion(wIn: Float, xIn: Float, yIn: Float, zIn: Float, dtSec: Float) {
+    fun updateQuaternion(
+        wIn: Float,
+        xIn: Float,
+        yIn: Float,
+        zIn: Float,
+        dtSec: Float,
+        rotationQuarterTurns: Int = 0
+    ) {
         val norm = sqrt(wIn * wIn + xIn * xIn + yIn * yIn + zIn * zIn)
         if (!norm.isFinite() || norm < 1e-6f) return
         var w = wIn / norm
@@ -78,13 +86,23 @@ class GyroTiltTracker(
         val angle = 2f * atan2(vLen, max(wr, 0f))
         val scale = if (vLen > 1e-6f) angle / vLen else 2f
 
-        val rx = xr * scale // Pitch around device +X (tilting top toward/away from user)
-        val ry = yr * scale // Yaw/turn around device +Y (tilting left/right edge toward user)
-        val rz = zr * scale // Roll around device +Z (subtle steering-wheel tilt)
+        val rx = xr * scale // Pitch around device +X
+        val ry = yr * scale // Yaw/turn around device +Y
+        val rz = zr * scale // Roll around device +Z
+
+        // Remap device-local axes into current display orientation (portrait, landscape, inverted)
+        val screenHoriz: Float
+        val screenVert: Float
+        when (rotationQuarterTurns and 3) {
+            1 -> { screenHoriz = -rx; screenVert = ry }   // ROTATION_90 (landscape CCW)
+            2 -> { screenHoriz = -ry; screenVert = -rx }  // ROTATION_180 (upside-down)
+            3 -> { screenHoriz = rx;  screenVert = -ry }  // ROTATION_270 (landscape CW)
+            else -> { screenHoriz = ry; screenVert = rx } // ROTATION_0 (portrait)
+        }
 
         // Smooth tanh compression: crisp response to tiny 3..10 deg tilts, silky cushion at large angles
-        val rawX = (ry - 0.35f * rz) / sensitivityRad
-        val rawY = rx / sensitivityRad
+        val rawX = (screenHoriz - 0.35f * rz) / sensitivityRad
+        val rawY = screenVert / sensitivityRad
         tiltX = tanh(rawX.toDouble()).toFloat().coerceIn(-1f, 1f)
         tiltY = tanh(rawY.toDouble()).toFloat().coerceIn(-1f, 1f)
 
@@ -109,9 +127,17 @@ class GyroTiltTracker(
     /**
      * Fallback updater when only TYPE_GRAVITY is available. Zero heap allocations.
      */
-    fun updateGravity(gx: Float, gy: Float, gz: Float, dtSec: Float) {
-        val roll = atan2(gx, sqrt(gy * gy + gz * gz))
-        val pitch = atan2(gy, sqrt(gx * gx + gz * gz))
+    fun updateGravity(gx: Float, gy: Float, gz: Float, dtSec: Float, rotationQuarterTurns: Int = 0) {
+        val sx: Float
+        val sy: Float
+        when (rotationQuarterTurns and 3) {
+            1 -> { sx = -gy; sy = gx }
+            2 -> { sx = -gx; sy = -gy }
+            3 -> { sx = gy;  sy = -gx }
+            else -> { sx = gx; sy = gy }
+        }
+        val roll = atan2(sx, sqrt(sy * sy + gz * gz))
+        val pitch = atan2(sy, sqrt(sx * sx + gz * gz))
         if (!hasGravityBase) {
             gBaseRoll = roll
             gBasePitch = pitch
@@ -200,6 +226,10 @@ class DojoSimState(
     var swipeCur: Float = 0.50f
         private set
     @Volatile
+    var zoomTarget: Float = 0f
+    var zoomCur: Float = 0f
+        private set
+    @Volatile
     var tiltTargetX: Float = 0f
     @Volatile
     var tiltTargetY: Float = 0f
@@ -221,10 +251,17 @@ class DojoSimState(
     private var nextStarAt: Float = initialTime + 4.5f
 
     fun setSwipe(offset: Float) {
+        if (!offset.isFinite()) return
         swipeTarget = offset.coerceIn(0f, 1f)
     }
 
+    fun setZoom(zoom: Float) {
+        if (!zoom.isFinite()) return
+        zoomTarget = zoom.coerceIn(0f, 1f)
+    }
+
     fun setTiltTarget(nx: Float, ny: Float) {
+        if (!nx.isFinite() || !ny.isFinite()) return
         tiltTargetX = nx.coerceIn(-1f, 1f)
         tiltTargetY = ny.coerceIn(-1f, 1f)
     }
@@ -234,6 +271,15 @@ class DojoSimState(
         surge = 1.0f
         surgeOriginX = aspectX.coerceIn(-2f, 2f)
         surgeOriginY = aspectY.coerceIn(-2f, 2f)
+    }
+
+    /** Subtle center-chest Aurora swell triggered on Face/Fingerprint Lock Screen unlock. */
+    fun triggerUnlockFlare() {
+        if (surge < 0.55f) {
+            surge = 0.55f
+            surgeOriginX = 0.0f
+            surgeOriginY = 0.04f
+        }
     }
 
     fun fireShootingStar() {
@@ -250,9 +296,10 @@ class DojoSimState(
             nextStarAt = simTime + 6.0f
         }
 
-        // Smooth swipe interpolation (frame-rate independent exponential smoothing)
-        val swipeAlpha = 1f - kotlin.math.exp(-dt * 12f)
+        // Smooth swipe & Android 11+ launcher zoom interpolation (frame-rate independent)
+        val swipeAlpha = 1f - exp(-dt * 12f)
         swipeCur += (swipeTarget - swipeCur) * swipeAlpha
+        zoomCur += (zoomTarget - zoomCur) * swipeAlpha
 
         val tx = if (gyroEnabled) tiltTargetX else 0f
         val ty = if (gyroEnabled) tiltTargetY else 0f

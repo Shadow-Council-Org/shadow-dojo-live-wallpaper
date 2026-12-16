@@ -11,7 +11,7 @@ import kotlin.random.Random
 
 /**
  * Shared OpenGL ES 3.0 renderer backing both the native WallpaperService (EGL14)
- * and the in-app Jetpack Compose live preview (GLSurfaceView).
+ * and the zero-dependency Android Settings preview (GLSurfaceView).
  */
 class DojoShaderRenderer(private val context: Context) {
 
@@ -38,6 +38,7 @@ class DojoShaderRenderer(private val context: Context) {
     private var uRes = -1
     private var uTime = -1
     private var uSwipe = -1
+    private var uZoom = -1
     private var uTilt = -1
     private var uSatsui = -1
     private var uAurora = -1
@@ -86,6 +87,7 @@ class DojoShaderRenderer(private val context: Context) {
         uRes = GLES30.glGetUniformLocation(program, "uRes")
         uTime = GLES30.glGetUniformLocation(program, "uTime")
         uSwipe = GLES30.glGetUniformLocation(program, "uSwipe")
+        uZoom = GLES30.glGetUniformLocation(program, "uZoom")
         uTilt = GLES30.glGetUniformLocation(program, "uTilt")
         uSatsui = GLES30.glGetUniformLocation(program, "uSatsui")
         uAurora = GLES30.glGetUniformLocation(program, "uAurora")
@@ -154,6 +156,10 @@ class DojoShaderRenderer(private val context: Context) {
         sim.triggerSurge(ax, ay)
     }
 
+    fun onUnlockFlare() {
+        sim.triggerUnlockFlare()
+    }
+
     fun drawFrame() {
         if (!initialized || program == 0) return
 
@@ -187,10 +193,12 @@ class DojoShaderRenderer(private val context: Context) {
             lastUploadedSettings = cfg
         }
 
-        // Dynamic per-frame uniforms only (6 JNI calls instead of 19)
+        // Dynamic per-frame uniforms only (7 JNI calls instead of 20)
+        val pStrength = cfg.parallaxStrength
         GLES30.glUniform1f(uTime, sim.simTime)
         GLES30.glUniform1f(uSwipe, sim.swipeCur)
-        GLES30.glUniform2f(uTilt, sim.tiltCurX, sim.tiltCurY)
+        GLES30.glUniform1f(uZoom, sim.zoomCur)
+        GLES30.glUniform2f(uTilt, sim.tiltCurX * pStrength, sim.tiltCurY * pStrength)
         GLES30.glUniform1f(uSurge, sim.surge)
         GLES30.glUniform2f(uSurgeOrigin, sim.surgeOriginX, sim.surgeOriginY)
         GLES30.glUniform1f(uStarPhase, sim.starPhase)

@@ -7,7 +7,8 @@ out vec4 fragColor;
 uniform vec2 uRes;
 uniform float uTime;
 uniform float uSwipe;        // 0..1 Android launcher page offset
-uniform vec2 uTilt;          // -1..1 gyro/pointer tilt
+uniform float uZoom;         // 0..1 Android 11+ system launcher zoom (app drawer / unlock / recents)
+uniform vec2 uTilt;          // scaled gyro parallax tilt
 uniform float uSatsui;       // 0..1.5
 uniform float uAurora;       // 0..1.5
 uniform float uAuroraTeal;   // 0..1
@@ -363,20 +364,22 @@ void main() {
   float aspect = uRes.x / max(uRes.y, 1.0);
   vec2 aspectUv = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);
 
-  // 1. Website breathing zoom (22s period) & organic sway (28s X / 19s Y)
-  float breathe = 1.0 + 0.5 * (sin(uTime * 0.28559933) + 1.0) * 0.022;
+  // 1. Website breathing zoom (22s period), Android 11+ launcher zoom, & organic sway
+  float zoomPush = 1.0 + uZoom * 0.065;
+  float breathe = (1.0 + 0.5 * (sin(uTime * 0.28559933) + 1.0) * 0.022) * zoomPush;
   vec2 sway = vec2(
     sin(uTime * 0.22439948 + 0.3) * 0.008,
     sin(uTime * 0.33069396 + 1.2) * 0.004
   );
 
-  // 2. Map 3:2 Dojo Sanctuary backdrop cleanly into portrait viewport with Home Screen swipe pan
+  // 2. Cover-fit 3:2 Dojo Sanctuary backdrop cleanly across portrait phones, foldables, and tablets
   const float bgAspect = 1.5;
-  float viewSpanX = clamp(aspect / bgAspect * 1.42, 0.38, 0.62);
-  float panX = mix(0.02, 1.0 - viewSpanX - 0.02, uSwipe);
+  float viewSpanX = clamp(aspect / bgAspect * 1.42, 0.38, 0.96);
+  float viewSpanY = clamp((viewSpanX * bgAspect) / max(aspect, 0.25) * 0.66, 0.58, 0.94);
+  float panX = mix(0.02, max(0.02, 1.0 - viewSpanX - 0.02), uSwipe);
   vec2 bgUv = vec2(
     panX + ((uv.x - 0.5) / breathe + 0.5) * viewSpanX + sway.x + uTilt.x * 0.028,
-    1.0 - clamp(((uv.y - 0.5) / breathe + 0.5) * 0.94 + 0.03 + sway.y - uTilt.y * 0.018, 0.002, 0.998)
+    1.0 - clamp(((uv.y - 0.5) / breathe + 0.5) * viewSpanY + (1.0 - viewSpanY) * 0.5 + sway.y - uTilt.y * 0.018, 0.002, 0.998)
   );
   bgUv.x = clamp(bgUv.x, 0.002, 0.998);
 
@@ -422,6 +425,14 @@ void main() {
     evalBackgroundSatsui(uv, aspectUv, uTime, uSurge, skyOpen, satsuiLight, satsuiVoid);
     bgCol *= (1.0 - satsuiVoid * clamp(uSatsui, 0.0, 1.35));
     bgCol += satsuiLight * uSatsui;
+  } else if (uSurge > 0.005 && skyOpen > 0.005) {
+    // Lightweight zero-FBM violet-teal Aurora ripple on Home Screen tap / unlock flare at default settings
+    float distTap = length(aspectUv - uSurgeOrigin);
+    float waveR = (1.0 - uSurge) * 0.72;
+    float dr = (distTap - waveR) * 14.0;
+    mediump float ring = exp(-(dr * dr)) * uSurge * smoothstep(0.65, 0.12, distTap) * skyOpen;
+    mediump vec3 rippleCol = mix(vec3(0.54, 0.22, 1.00), vec3(0.10, 0.94, 0.74), uAuroraTeal * 0.45);
+    bgCol += rippleCol * ring * 0.34;
   }
 
   // 5. Rising Volumetric Smoke Emerging UPWARD From the Black Silhouettes (Strictly Behind Black Parts!)
@@ -461,11 +472,11 @@ void main() {
     bgCol += smokeCrest * smokeBack.y * riseBillow * openBehindSil * smokeScale * 0.22;
   }
 
-  // 6. Mask Anchor (Zero idle bobbing when still; subtle gyro depth parallax when phone moves)
+  // 6. Mask Anchor (Zero idle bobbing when still; subtle gyro depth parallax + launcher zoom depth)
   vec2 maskCenterUv = vec2(0.5 - uTilt.x * 0.018, 1.0 - uMaskY + uTilt.y * 0.014);
   vec2 maskCenterAspect = vec2((maskCenterUv.x - 0.5) * aspect, maskCenterUv.y - 0.5);
 
-  float maskH = 0.385 * uMaskScale;
+  float maskH = min(0.385 * uMaskScale * (1.0 - uZoom * 0.035), (0.96 * aspect) / 0.7311828);
   float maskW = maskH * 0.7311828; // 544 / 744
   vec2 maskLocal = (aspectUv - maskCenterAspect) / vec2(maskW, maskH);
 
@@ -605,9 +616,9 @@ void main() {
     }
   }
 
-  // 11. Vignette + ACES Filmic Tone Mapping + Anti-Banding Film Grain
+  // 11. Vignette + Launcher Zoom Dim + ACES Filmic Tone Mapping + Anti-Banding Film Grain
   mediump float vig = smoothstep(1.16, 0.42, length((uv - 0.5) * vec2(1.15, 1.0)));
-  col *= mix(0.64, 1.0, vig);
+  col *= mix(0.64, 1.0, vig) * mix(1.0, 0.88, uZoom);
 
   col = mix(col, acesFilm(col * 1.18), 0.78);
 

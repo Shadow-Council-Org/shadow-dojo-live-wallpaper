@@ -1,6 +1,7 @@
 package com.shadowcouncildojo.livewallpaper
 
 import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -18,21 +19,31 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.util.Log
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
+import android.view.WindowManager
 
 /**
- * Native Android Live WallpaperService running dedicated EGL14 OpenGL ES 3.0 rendering.
- * Pauses GPU work and unregisters sensors completely whenever hidden or screen-off.
+ * Native Android Live WallpaperService backed by OpenGL ES 3.0 (EGL14) + Choreographer VSync.
+ * Features Direct Boot support, self-healing EGL_CONTEXT_LOST recovery, Android 11+ launcher zoom,
+ * thermal + Battery Saver throttling, LTPO ARR Surface.setFrameRate, dynamic Material You colors,
+ * and display-rotation-aware gimbal-free gyro parallax.
  */
 class DojoWallpaperService : WallpaperService() {
 
     companion object {
         private const val TAG = "DojoWallpaperService"
+        private const val CMD_KEYGUARD_GOING_AWAY = "android.wallpaper.keyguardgoingaway"
+        private const val CMD_WAKING_UP = "android.wallpaper.wakingup"
+        private const val CMD_GOING_TO_SLEEP = "android.wallpaper.goingtosleep"
     }
 
     override fun onCreateEngine(): Engine = DojoEngine()
@@ -54,30 +65,52 @@ class DojoWallpaperService : WallpaperService() {
         private var sensorRegistered = false
         private var loggedFirstSensorSample = false
 
-        private var renderThread: EglRenderThread? = null
-        private var surfaceReady = false
+        private var renderLoop: ChoreographerEglLoop? = null
         private var engineVisible = false
         @Volatile
         private var powerSaveMode = false
+        @Volatile
+        private var thermalThrottled = false
+        @Volatile
+        private var displayRotation = Surface.ROTATION_0
+        private var lastThemeColors = WallpaperSettings.computeThemeColors(WallpaperSettings.DEFAULT)
         private var powerSaveReceiverRegistered = false
+        private var thermalListener: Any? = null
 
         private val powerSaveReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                refreshPowerSaveMode()
+                refreshPowerAndFrameRate()
             }
         }
 
-        private fun refreshPowerSaveMode() {
-            val ps = powerManager.isPowerSaveMode
-            powerSaveMode = ps
-            renderThread?.setPowerSaveMode(ps)
-            applySurfaceFrameRateHint(surfaceHolder, ps)
+        private fun queryDisplayRotation(): Int {
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    displayContext?.display?.rotation ?: Surface.ROTATION_0
+                } else {
+                    @Suppress("DEPRECATION")
+                    (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation
+                        ?: Surface.ROTATION_0
+                }
+            }.getOrDefault(Surface.ROTATION_0)
         }
 
-        private fun applySurfaceFrameRateHint(holder: SurfaceHolder?, powerSave: Boolean) {
+        private fun effectiveTargetFps(): Int = WallpaperSettings.resolveTargetFps(
+            targetFpsPref = renderer.settings.targetFps,
+            powerSaveMode = powerSaveMode,
+            thermalThrottled = thermalThrottled
+        )
+
+        private fun refreshPowerAndFrameRate() {
+            powerSaveMode = powerManager.isPowerSaveMode
+            val fps = effectiveTargetFps()
+            renderLoop?.setTargetFps(fps)
+            applySurfaceFrameRateHint(surfaceHolder, fps.toFloat())
+        }
+
+        private fun applySurfaceFrameRateHint(holder: SurfaceHolder?, targetFps: Float) {
             val surface = holder?.surface ?: return
             if (!surface.isValid) return
-            val targetFps = if (powerSave) 30f else 60f
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 runCatching {
                     surface.setFrameRate(
@@ -97,8 +130,12 @@ class DojoWallpaperService : WallpaperService() {
             super.onCreate(surfaceHolder)
             setTouchEventsEnabled(true)
             setOffsetNotificationsEnabled(true)
-            renderer.settings = SettingsStore.load(applicationContext)
+            val loaded = SettingsStore.load(applicationContext)
+            renderer.settings = loaded
+            lastThemeColors = WallpaperSettings.computeThemeColors(loaded)
             SettingsStore.prefs(applicationContext).registerOnSharedPreferenceChangeListener(this)
+
+            displayRotation = queryDisplayRotation()
             powerSaveMode = powerManager.isPowerSaveMode
             val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -108,36 +145,56 @@ class DojoWallpaperService : WallpaperService() {
                 applicationContext.registerReceiver(powerSaveReceiver, filter)
             }
             powerSaveReceiverRegistered = true
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                thermalThrottled = powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
+                val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                    val hot = status >= PowerManager.THERMAL_STATUS_MODERATE
+                    if (hot != thermalThrottled) {
+                        thermalThrottled = hot
+                        val fps = effectiveTargetFps()
+                        renderLoop?.setTargetFps(fps)
+                        applySurfaceFrameRateHint(this.surfaceHolder, fps.toFloat())
+                    }
+                }
+                runCatching { powerManager.addThermalStatusListener(listener) }
+                thermalListener = listener
+            }
         }
 
         override fun onComputeColors(): WallpaperColors {
-            // Harmonizes Pixel Material You lock-screen clock & system accents with Shadow Council Dojo
+            val c = WallpaperSettings.computeThemeColors(renderer.settings)
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 WallpaperColors(
-                    Color.valueOf(0xFF7B2FF7.toInt()),
-                    Color.valueOf(0xFF140826.toInt()),
-                    Color.valueOf(0xFF12E0B0.toInt()),
-                    WallpaperColors.HINT_SUPPORTS_DARK_TEXT.inv() and WallpaperColors.HINT_SUPPORTS_DARK_THEME
+                    Color.valueOf(c[0]),
+                    Color.valueOf(c[1]),
+                    Color.valueOf(c[2]),
+                    WallpaperColors.HINT_SUPPORTS_DARK_THEME
                 )
             } else {
                 WallpaperColors(
-                    Color.valueOf(0xFF7B2FF7.toInt()),
-                    Color.valueOf(0xFF140826.toInt()),
-                    Color.valueOf(0xFF12E0B0.toInt())
+                    Color.valueOf(c[0]),
+                    Color.valueOf(c[1]),
+                    Color.valueOf(c[2])
                 )
             }
         }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
-            surfaceReady = true
-            applySurfaceFrameRateHint(holder, powerSaveMode)
-            startRenderThread(holder)
+            displayRotation = queryDisplayRotation()
+            applySurfaceFrameRateHint(holder, effectiveTargetFps().toFloat())
+            startRenderLoop(holder)
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
-            renderThread?.resize(width, height)
+            val newRot = queryDisplayRotation()
+            if (newRot != displayRotation) {
+                displayRotation = newRot
+                tiltTracker.reset()
+            }
+            renderLoop?.resize(width, height)
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
@@ -145,13 +202,14 @@ class DojoWallpaperService : WallpaperService() {
             if (visible == engineVisible) return
             engineVisible = visible
             if (visible) {
-                refreshPowerSaveMode()
+                displayRotation = queryDisplayRotation()
                 renderer.settings = SettingsStore.load(applicationContext)
+                refreshPowerAndFrameRate()
                 registerTiltSensor()
             } else {
                 unregisterTiltSensor()
             }
-            renderThread?.setPaused(!visible)
+            renderLoop?.setPaused(!visible)
         }
 
         override fun onOffsetsChanged(
@@ -172,6 +230,30 @@ class DojoWallpaperService : WallpaperService() {
             renderer.sim.setSwipe(effective)
         }
 
+        override fun onZoomChanged(zoom: Float) {
+            super.onZoomChanged(zoom)
+            renderer.sim.setZoom(zoom)
+        }
+
+        override fun onCommand(
+            action: String?,
+            x: Int,
+            y: Int,
+            z: Int,
+            extras: Bundle?,
+            resultRequested: Boolean
+        ): Bundle? {
+            when (action) {
+                WallpaperManager.COMMAND_TAP -> renderer.onTouchDown(x.toFloat(), y.toFloat())
+                CMD_KEYGUARD_GOING_AWAY, CMD_WAKING_UP -> {
+                    renderer.onUnlockFlare()
+                    if (engineVisible) renderLoop?.setPaused(false)
+                }
+                CMD_GOING_TO_SLEEP -> renderLoop?.setPaused(true)
+            }
+            return super.onCommand(action, x, y, z, extras, resultRequested)
+        }
+
         override fun onTouchEvent(event: MotionEvent) {
             super.onTouchEvent(event)
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -181,9 +263,8 @@ class DojoWallpaperService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
-            surfaceReady = false
             unregisterTiltSensor()
-            stopRenderThread()
+            stopRenderLoop()
         }
 
         override fun onDestroy() {
@@ -193,18 +274,36 @@ class DojoWallpaperService : WallpaperService() {
                 runCatching { applicationContext.unregisterReceiver(powerSaveReceiver) }
                 powerSaveReceiverRegistered = false
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val l = thermalListener as? PowerManager.OnThermalStatusChangedListener
+                if (l != null) {
+                    runCatching { powerManager.removeThermalStatusListener(l) }
+                }
+                thermalListener = null
+            }
             unregisterTiltSensor()
-            stopRenderThread()
+            stopRenderLoop()
         }
 
         override fun onSharedPreferenceChanged(sp: SharedPreferences?, key: String?) {
-            if (sp != null) {
-                val updated = SettingsStore.loadFrom(sp)
-                val prevGyro = renderer.settings.gyroParallax
-                renderer.settings = updated
-                if (engineVisible && updated.gyroParallax != prevGyro) {
-                    if (updated.gyroParallax) registerTiltSensor() else unregisterTiltSensor()
-                }
+            if (sp == null) return
+            val updated = SettingsStore.loadFrom(sp)
+            val prevGyro = renderer.settings.gyroParallax
+            val prevFps = renderer.settings.targetFps
+            renderer.settings = updated
+
+            if (engineVisible && updated.gyroParallax != prevGyro) {
+                if (updated.gyroParallax) registerTiltSensor() else unregisterTiltSensor()
+            }
+            if (updated.targetFps != prevFps) {
+                val fps = effectiveTargetFps()
+                renderLoop?.setTargetFps(fps)
+                applySurfaceFrameRateHint(surfaceHolder, fps.toFloat())
+            }
+            val newColors = WallpaperSettings.computeThemeColors(updated)
+            if (!newColors.contentEquals(lastThemeColors)) {
+                lastThemeColors = newColors
+                runCatching { notifyColorsChanged() }
             }
         }
 
@@ -217,7 +316,6 @@ class DojoWallpaperService : WallpaperService() {
             tiltTracker.reset()
             lastSensorNs = 0L
             loggedFirstSensorSample = false
-            // Prefer GAME_ROTATION_VECTOR (IMU gyro+accel fusion, zero magnetometer drift/jumps)
             val rot = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
                 ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
                 ?: sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
@@ -248,10 +346,16 @@ class DojoWallpaperService : WallpaperService() {
                 Sensor.TYPE_GAME_ROTATION_VECTOR,
                 Sensor.TYPE_ROTATION_VECTOR -> {
                     SensorManager.getQuaternionFromVector(quatBuf, event.values)
-                    tiltTracker.updateQuaternion(quatBuf[0], quatBuf[1], quatBuf[2], quatBuf[3], dtSec)
+                    tiltTracker.updateQuaternion(
+                        quatBuf[0], quatBuf[1], quatBuf[2], quatBuf[3],
+                        dtSec, displayRotation
+                    )
                 }
                 else -> {
-                    tiltTracker.updateGravity(event.values[0], event.values[1], event.values[2], dtSec)
+                    tiltTracker.updateGravity(
+                        event.values[0], event.values[1], event.values[2],
+                        dtSec, displayRotation
+                    )
                 }
             }
             renderer.sim.setTiltTarget(tiltTracker.tiltX, tiltTracker.tiltY)
@@ -263,154 +367,209 @@ class DojoWallpaperService : WallpaperService() {
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-        private fun startRenderThread(holder: SurfaceHolder) {
-            stopRenderThread()
-            val t = EglRenderThread(holder, renderer, powerSaveMode).apply {
-                setPaused(!engineVisible)
-                start()
-            }
-            renderThread = t
+        private fun startRenderLoop(holder: SurfaceHolder) {
+            stopRenderLoop()
+            renderLoop = ChoreographerEglLoop(
+                holder = holder,
+                renderer = renderer,
+                initialTargetFps = effectiveTargetFps(),
+                initialPaused = !engineVisible
+            ).also { it.start() }
         }
 
-        private fun stopRenderThread() {
-            renderThread?.requestStop()
-            renderThread = null
+        private fun stopRenderLoop() {
+            renderLoop?.stop()
+            renderLoop = null
         }
     }
 
-    private class EglRenderThread(
+    /**
+     * Dedicated HandlerThread driving EGL14 OpenGL ES 3.0 strictly via Choreographer VSync,
+     * with automatic self-healing EGL_CONTEXT_LOST recovery and zero Thread.sleep drift.
+     */
+    private class ChoreographerEglLoop(
         private val holder: SurfaceHolder,
         private val renderer: DojoShaderRenderer,
-        initialPowerSave: Boolean
-    ) : Thread("DojoWallpaperGL") {
+        initialTargetFps: Int,
+        initialPaused: Boolean
+    ) : Choreographer.FrameCallback {
 
-        private val lock = Object()
-        private var running = true
-        private var paused = true
+        private val thread = HandlerThread("DojoWallpaperGL")
+        private lateinit var handler: Handler
+        private var choreographer: Choreographer? = null
+
         @Volatile
-        private var powerSaveMode = initialPowerSave
-        private var pendingW = 0
-        private var pendingH = 0
-        private var sizeDirty = false
+        private var stopped = false
+        @Volatile
+        private var minFrameIntervalNs: Long = intervalForFps(initialTargetFps)
+
+        private var paused = initialPaused
+        private var frameScheduled = false
+        private var eglReady = false
+        private var lastRenderedNs = 0L
+        private var curW = 0
+        private var curH = 0
+        private var recoveryAttempts = 0
 
         private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
         private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
         private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
 
-        fun setPowerSaveMode(ps: Boolean) {
-            powerSaveMode = ps
+        private fun intervalForFps(fps: Int): Long =
+            if (fps <= 30) 29_000_000L else 14_000_000L
+
+        fun start() {
+            thread.start()
+            handler = Handler(thread.looper)
+            handler.post {
+                if (stopped) return@post
+                choreographer = Choreographer.getInstance()
+                val rect = holder.surfaceFrame
+                curW = rect.width()
+                curH = rect.height()
+                initializePipeline()
+            }
+        }
+
+        fun setTargetFps(fps: Int) {
+            minFrameIntervalNs = intervalForFps(fps)
         }
 
         fun setPaused(p: Boolean) {
-            synchronized(lock) {
+            if (!::handler.isInitialized || stopped) return
+            handler.post {
+                if (stopped) return@post
                 paused = p
-                if (!p) {
+                if (p) {
+                    unscheduleFrame()
+                } else {
                     renderer.resetClock()
-                    lock.notifyAll()
+                    lastRenderedNs = 0L
+                    if (eglReady) scheduleFrame() else if (recoveryAttempts == 0) initializePipeline()
                 }
             }
         }
 
         fun resize(w: Int, h: Int) {
-            synchronized(lock) {
-                pendingW = w
-                pendingH = h
-                sizeDirty = true
-                lock.notifyAll()
+            if (!::handler.isInitialized || stopped) return
+            handler.post {
+                if (stopped) return@post
+                curW = w
+                curH = h
+                if (eglReady && w > 0 && h > 0) {
+                    renderer.onResize(w, h)
+                }
             }
         }
 
-        fun requestStop() {
-            synchronized(lock) {
-                running = false
-                lock.notifyAll()
-            }
-            try {
-                join(1500)
-            } catch (_: InterruptedException) {
+        fun stop() {
+            stopped = true
+            if (::handler.isInitialized) {
+                handler.removeCallbacksAndMessages(null)
+                handler.post {
+                    unscheduleFrame()
+                    renderer.release()
+                    destroyEgl()
+                    thread.quitSafely()
+                }
+                try {
+                    thread.join(1500)
+                } catch (_: InterruptedException) {
+                }
             }
         }
 
-        override fun run() {
+        private fun initializePipeline() {
+            if (stopped) return
+            val surface = holder.surface
+            if (surface == null || !surface.isValid) {
+                eglReady = false
+                return
+            }
+            renderer.release()
+            destroyEgl()
             if (!initEgl()) {
                 Log.e(TAG, "Failed to initialize EGL14 OpenGL ES 3.0")
+                scheduleRecovery()
                 return
             }
             try {
                 renderer.onGlCreated()
-                val rect = holder.surfaceFrame
-                if (rect.width() > 0 && rect.height() > 0) {
-                    renderer.onResize(rect.width(), rect.height())
+                if (curW > 0 && curH > 0) {
+                    renderer.onResize(curW, curH)
                 }
-
-                var nextFrameDeadlineNs = System.nanoTime()
-
-                while (true) {
-                    var w = 0
-                    var h = 0
-                    var doResize = false
-                    var keepRunning = true
-                    var resumed = false
-
-                    synchronized(lock) {
-                        while (running && paused) {
-                            resumed = true
-                            try {
-                                lock.wait()
-                            } catch (_: InterruptedException) {
-                                running = false
-                            }
-                        }
-                        if (!running) {
-                            keepRunning = false
-                        } else if (sizeDirty) {
-                            w = pendingW
-                            h = pendingH
-                            doResize = true
-                            sizeDirty = false
-                        }
-                    }
-
-                    if (!keepRunning) break
-                    if (resumed) {
-                        nextFrameDeadlineNs = System.nanoTime()
-                    }
-
-                    if (doResize && w > 0 && h > 0) {
-                        renderer.onResize(w, h)
-                    }
-
-                    renderer.drawFrame()
-                    if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
-                        val err = EGL14.eglGetError()
-                        if (err == EGL14.EGL_CONTEXT_LOST) {
-                            Log.w(TAG, "EGL context lost; exiting loop cleanly")
-                            break
-                        }
-                    }
-
-                    // Drift-free adaptive deadline pacing (0 Binder IPCs/frame; 60fps normal / 30fps Battery Saver)
-                    val periodNs = if (powerSaveMode) 33_333_333L else 16_666_667L
-                    val nowNs = System.nanoTime()
-                    nextFrameDeadlineNs += periodNs
-                    if (nextFrameDeadlineNs < nowNs) {
-                        nextFrameDeadlineNs = nowNs
-                    } else {
-                        val sleepNs = nextFrameDeadlineNs - nowNs
-                        if (sleepNs > 1_000_000L) {
-                            try {
-                                sleep(sleepNs / 1_000_000L, (sleepNs % 1_000_000L).toInt())
-                            } catch (_: InterruptedException) {
-                            }
-                        }
-                    }
-                }
+                eglReady = true
+                recoveryAttempts = 0
+                lastRenderedNs = 0L
+                if (!paused) scheduleFrame()
             } catch (t: Throwable) {
-                Log.e(TAG, "Wallpaper GL loop error", t)
-            } finally {
+                Log.e(TAG, "GL shader init error; scheduling recovery", t)
+                eglReady = false
                 renderer.release()
                 destroyEgl()
+                scheduleRecovery()
             }
+        }
+
+        private fun scheduleRecovery() {
+            if (stopped) return
+            recoveryAttempts++
+            if (recoveryAttempts > 5) {
+                Log.e(TAG, "EGL recovery exceeded 5 attempts; pausing until surface reset")
+                return
+            }
+            val delayMs = 250L * recoveryAttempts
+            Log.w(TAG, "Scheduling EGL recovery attempt $recoveryAttempts/5 in ${delayMs}ms")
+            handler.postDelayed({ if (!stopped) initializePipeline() }, delayMs)
+        }
+
+        private fun scheduleFrame() {
+            if (stopped || paused || !eglReady || frameScheduled) return
+            choreographer?.postFrameCallback(this)
+            frameScheduled = true
+        }
+
+        private fun unscheduleFrame() {
+            if (frameScheduled) {
+                choreographer?.removeFrameCallback(this)
+                frameScheduled = false
+            }
+        }
+
+        override fun doFrame(frameTimeNanos: Long) {
+            frameScheduled = false
+            if (stopped || paused || !eglReady) return
+
+            if (lastRenderedNs != 0L && (frameTimeNanos - lastRenderedNs) < minFrameIntervalNs) {
+                scheduleFrame()
+                return
+            }
+
+            try {
+                renderer.drawFrame()
+                if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
+                    val err = EGL14.eglGetError()
+                    if (err == EGL14.EGL_CONTEXT_LOST ||
+                        err == EGL14.EGL_BAD_CONTEXT ||
+                        err == EGL14.EGL_BAD_SURFACE
+                    ) {
+                        Log.w(TAG, "EGL swap error 0x${err.toString(16)}; auto-recovering EGL context")
+                        eglReady = false
+                        scheduleRecovery()
+                        return
+                    }
+                } else {
+                    lastRenderedNs = frameTimeNanos
+                    recoveryAttempts = 0
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Wallpaper GL frame error; auto-recovering", t)
+                eglReady = false
+                scheduleRecovery()
+                return
+            }
+
+            scheduleFrame()
         }
 
         private fun initEgl(): Boolean {
@@ -447,7 +606,6 @@ class DojoWallpaperService : WallpaperService() {
             if (eglSurface == EGL14.EGL_NO_SURFACE) return false
 
             if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) return false
-            // Lock EGL buffer swap cleanly to SurfaceFlinger VSync
             EGL14.eglSwapInterval(eglDisplay, 1)
             return true
         }

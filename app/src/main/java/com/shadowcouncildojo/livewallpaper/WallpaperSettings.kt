@@ -2,9 +2,11 @@ package com.shadowcouncildojo.livewallpaper
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.UserManager
+import kotlin.math.abs
 
 /**
- * Immutable shader configuration matching the user-approved preview defaults verbatim.
+ * Immutable shader & engine configuration matching the user-approved preview defaults verbatim.
  */
 data class WallpaperSettings(
     val satsui: Float = 0.00f,
@@ -19,7 +21,9 @@ data class WallpaperSettings(
     val amoled: Float = 0.00f,
     val showLeaves: Boolean = true,
     val showEmbers: Boolean = false,
-    val gyroParallax: Boolean = true
+    val gyroParallax: Boolean = true,
+    val parallaxStrength: Float = 1.00f,
+    val targetFps: Int = FPS_AUTO
 ) {
     fun clamped(): WallpaperSettings = copy(
         satsui = satsui.coerceIn(0.00f, 1.50f),
@@ -31,10 +35,43 @@ data class WallpaperSettings(
         maskCrispness = maskCrispness.coerceIn(0.20f, 1.50f),
         rayReach = rayReach.coerceIn(0.00f, 2.00f),
         eyeGlow = eyeGlow.coerceIn(0.00f, 1.50f),
-        amoled = amoled.coerceIn(0.00f, 1.00f)
+        amoled = amoled.coerceIn(0.00f, 1.00f),
+        parallaxStrength = parallaxStrength.coerceIn(0.00f, 2.00f),
+        targetFps = when (targetFps) {
+            30, 60 -> targetFps
+            else -> FPS_AUTO
+        }
     )
 
+    /**
+     * Checks visual preset match (ignoring user hardware prefs like gyro/parallax/FPS cap).
+     */
+    fun matchesVisualPreset(other: WallpaperSettings): Boolean =
+        abs(satsui - other.satsui) < 0.015f &&
+            abs(aurora - other.aurora) < 0.015f &&
+            abs(auroraTeal - other.auroraTeal) < 0.015f &&
+            abs(smoke - other.smoke) < 0.015f &&
+            abs(maskScale - other.maskScale) < 0.015f &&
+            abs(maskY - other.maskY) < 0.015f &&
+            abs(maskCrispness - other.maskCrispness) < 0.015f &&
+            abs(rayReach - other.rayReach) < 0.015f &&
+            abs(eyeGlow - other.eyeGlow) < 0.015f &&
+            abs(amoled - other.amoled) < 0.015f &&
+            showLeaves == other.showLeaves &&
+            showEmbers == other.showEmbers
+
+    /**
+     * Applies a visual preset while preserving the user's gyro, parallax strength, and FPS cap.
+     */
+    fun applyVisualPreset(preset: WallpaperSettings): WallpaperSettings = preset.copy(
+        gyroParallax = gyroParallax,
+        parallaxStrength = parallaxStrength,
+        targetFps = targetFps
+    ).clamped()
+
     companion object {
+        const val FPS_AUTO = 0
+
         val DEFAULT = WallpaperSettings()
 
         val PRESET_BALANCED = DEFAULT
@@ -83,6 +120,28 @@ data class WallpaperSettings(
             showLeaves = true,
             showEmbers = false
         )
+
+        /**
+         * Resolves effective target FPS respecting user cap, Battery Saver, and Thermal throttling.
+         */
+        fun resolveTargetFps(targetFpsPref: Int, powerSaveMode: Boolean, thermalThrottled: Boolean): Int {
+            if (thermalThrottled) return 30
+            return when (targetFpsPref) {
+                30 -> 30
+                60 -> 60
+                else -> if (powerSaveMode) 30 else 60
+            }
+        }
+
+        /**
+         * Computes dynamic Material You [primary, secondary, tertiary] ARGB colors from active settings.
+         */
+        fun computeThemeColors(s: WallpaperSettings): IntArray = when {
+            s.satsui >= 0.65f -> intArrayOf(0xFFE63946.toInt(), 0xFF1A0814.toInt(), 0xFF7B2FF7.toInt())
+            s.auroraTeal >= 0.72f -> intArrayOf(0xFF12E0B0.toInt(), 0xFF0A1624.toInt(), 0xFF7B2FF7.toInt())
+            s.amoled >= 0.60f -> intArrayOf(0xFF6B21A8.toInt(), 0xFF050508.toInt(), 0xFFA855F7.toInt())
+            else -> intArrayOf(0xFF7B2FF7.toInt(), 0xFF140826.toInt(), 0xFF12E0B0.toInt())
+        }
     }
 }
 
@@ -102,9 +161,32 @@ object SettingsStore {
     private const val K_LEAVES = "show_leaves"
     private const val K_EMBERS = "show_embers"
     private const val K_GYRO = "gyro_parallax"
+    private const val K_PARALLAX_STRENGTH = "parallax_strength"
+    private const val K_TARGET_FPS = "target_fps"
 
-    fun prefs(context: Context): SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    @Volatile
+    private var migratedToDeviceProtected = false
+
+    /**
+     * Uses Device-Protected Storage (API 24+, minSdk=26) so the live wallpaper supports Direct Boot
+     * and renders with saved user preferences immediately after reboot before PIN unlock.
+     */
+    fun prefs(context: Context): SharedPreferences {
+        val appCtx = context.applicationContext
+        val dpCtx = appCtx.createDeviceProtectedStorageContext()
+        if (!migratedToDeviceProtected) {
+            synchronized(this) {
+                if (!migratedToDeviceProtected) {
+                    val um = appCtx.getSystemService(Context.USER_SERVICE) as? UserManager
+                    if (um == null || um.isUserUnlocked) {
+                        runCatching { dpCtx.moveSharedPreferencesFrom(appCtx, PREFS_NAME) }
+                        migratedToDeviceProtected = true
+                    }
+                }
+            }
+        }
+        return dpCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     fun load(context: Context): WallpaperSettings =
         runCatching { loadFrom(prefs(context)) }.getOrElse { WallpaperSettings.DEFAULT }
@@ -124,26 +206,32 @@ object SettingsStore {
             amoled = sp.getFloat(K_AMOLED, d.amoled),
             showLeaves = sp.getBoolean(K_LEAVES, d.showLeaves),
             showEmbers = sp.getBoolean(K_EMBERS, d.showEmbers),
-            gyroParallax = sp.getBoolean(K_GYRO, d.gyroParallax)
+            gyroParallax = sp.getBoolean(K_GYRO, d.gyroParallax),
+            parallaxStrength = sp.getFloat(K_PARALLAX_STRENGTH, d.parallaxStrength),
+            targetFps = sp.getInt(K_TARGET_FPS, d.targetFps)
         ).clamped()
     }
 
     fun save(context: Context, settings: WallpaperSettings) {
         val c = settings.clamped()
-        prefs(context).edit()
-            .putFloat(K_SATSUI, c.satsui)
-            .putFloat(K_AURORA, c.aurora)
-            .putFloat(K_AURORA_TEAL, c.auroraTeal)
-            .putFloat(K_SMOKE, c.smoke)
-            .putFloat(K_MASK_SCALE, c.maskScale)
-            .putFloat(K_MASK_Y, c.maskY)
-            .putFloat(K_MASK_CRISP, c.maskCrispness)
-            .putFloat(K_RAY_REACH, c.rayReach)
-            .putFloat(K_EYE_GLOW, c.eyeGlow)
-            .putFloat(K_AMOLED, c.amoled)
-            .putBoolean(K_LEAVES, c.showLeaves)
-            .putBoolean(K_EMBERS, c.showEmbers)
-            .putBoolean(K_GYRO, c.gyroParallax)
-            .apply()
+        runCatching {
+            prefs(context).edit()
+                .putFloat(K_SATSUI, c.satsui)
+                .putFloat(K_AURORA, c.aurora)
+                .putFloat(K_AURORA_TEAL, c.auroraTeal)
+                .putFloat(K_SMOKE, c.smoke)
+                .putFloat(K_MASK_SCALE, c.maskScale)
+                .putFloat(K_MASK_Y, c.maskY)
+                .putFloat(K_MASK_CRISP, c.maskCrispness)
+                .putFloat(K_RAY_REACH, c.rayReach)
+                .putFloat(K_EYE_GLOW, c.eyeGlow)
+                .putFloat(K_AMOLED, c.amoled)
+                .putBoolean(K_LEAVES, c.showLeaves)
+                .putBoolean(K_EMBERS, c.showEmbers)
+                .putBoolean(K_GYRO, c.gyroParallax)
+                .putFloat(K_PARALLAX_STRENGTH, c.parallaxStrength)
+                .putInt(K_TARGET_FPS, c.targetFps)
+                .apply()
+        }
     }
 }

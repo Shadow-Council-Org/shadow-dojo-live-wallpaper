@@ -73,5 +73,39 @@ class WallpaperSettingsTest {
             assertEquals(1.22f, p.maskScale, 1e-5f)
             assertEquals(0.46f, p.maskY, 1e-5f)
         }
+        assertEquals(1.0f, WallpaperSettings.DEFAULT.parallaxStrength, 1e-5f)
+        assertEquals(WallpaperSettings.FPS_AUTO, WallpaperSettings.DEFAULT.targetFps)
+    }
+
+    @Test
+    fun targetFpsRespectsThermalBatteryAndUserCap() {
+        assertEquals(60, WallpaperSettings.resolveTargetFps(WallpaperSettings.FPS_AUTO, powerSaveMode = false, thermalThrottled = false))
+        assertEquals(30, WallpaperSettings.resolveTargetFps(WallpaperSettings.FPS_AUTO, powerSaveMode = true, thermalThrottled = false))
+        assertEquals(30, WallpaperSettings.resolveTargetFps(60, powerSaveMode = false, thermalThrottled = true))
+        assertEquals(30, WallpaperSettings.resolveTargetFps(30, powerSaveMode = false, thermalThrottled = false))
+        assertEquals(60, WallpaperSettings.resolveTargetFps(60, powerSaveMode = true, thermalThrottled = false))
+    }
+
+    @Test
+    fun dynamicMaterialYouThemeColorsTrackActivePreset() {
+        val def = WallpaperSettings.computeThemeColors(WallpaperSettings.PRESET_BALANCED)
+        val sat = WallpaperSettings.computeThemeColors(WallpaperSettings.PRESET_SHUN_GOKU_SATSU)
+        val aur = WallpaperSettings.computeThemeColors(WallpaperSettings.PRESET_AURORA_SANCTUARY)
+        val amo = WallpaperSettings.computeThemeColors(WallpaperSettings.PRESET_AMOLED_STEALTH)
+        assertEquals(0xFF7B2FF7.toInt(), def[0])
+        assertEquals(0xFFE63946.toInt(), sat[0])
+        assertEquals(0xFF12E0B0.toInt(), aur[0])
+        assertEquals(0xFF6B21A8.toInt(), amo[0])
+    }
+
+    @Test
+    fun applyVisualPresetPreservesHardwarePrefsAndMatches() {
+        val custom = WallpaperSettings.DEFAULT.copy(gyroParallax = false, parallaxStrength = 1.6f, targetFps = 30)
+        val applied = custom.applyVisualPreset(WallpaperSettings.PRESET_SHUN_GOKU_SATSU)
+        assertFalse(applied.gyroParallax)
+        assertEquals(1.6f, applied.parallaxStrength, 1e-5f)
+        assertEquals(30, applied.targetFps)
+        assertTrue(applied.matchesVisualPreset(WallpaperSettings.PRESET_SHUN_GOKU_SATSU))
+        assertFalse(applied.matchesVisualPreset(WallpaperSettings.PRESET_BALANCED))
     }
 }

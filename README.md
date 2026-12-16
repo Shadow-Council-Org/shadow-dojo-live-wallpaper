@@ -4,14 +4,13 @@ Native Android OpenGL ES 3.0 Live Wallpaper combining the official Shadow Counci
 
 ## Features
 
-- **Aurora-Formed Oni Mask:** 18-step interleaved-gradient jittered upward geomagnetic Aurora curtains condense directly into the canonical lossless RGB-packed Dojo mask stencil with twinkling sky visibility and steady purple socket/iris glow.
-- **Clean Silhouette Occlusion:** Volumetric purple smoke billows strictly from behind the black foreground temple, stone lanterns, trees, and monoliths (`openBehindSil` matte), keeping bottom silhouettes razor-clean.
-- **Gimbal-Lock-Free 3D Depth Parallax:** Quaternion local-frame tilt tracker (`GyroTiltTracker` on `TYPE_GAME_ROTATION_VECTOR`) smoothly shifts stars, backdrop, sky aurora, smoke, drifting leaves, and counter-parallax mask across upright viewing postures (`60°–120°`) without Euler gimbal lock, gently re-centering over `4.0 s`.
-- **Smart Single-Screen & Multi-Screen Centering:** `WallpaperOffsetMapper` automatically keeps single-screen launchers (including Pixel Launcher's `MIN_PARALLAX_PAGE_SPAN = 4`) dead-center on the Dojo temple while gliding symmetrically on multi-page setups.
-- **Battery & Material You Native:** Dedicated `EGL14` render thread (no wasted depth/stencil buffers) pauses GPU work and unregisters sensors whenever hidden or screen-off; `0` per-frame Binder IPCs; `Surface.setFrameRate()` LTPO ARR `60 fps` / `30 fps` Battery Saver pacing; Material You `onComputeColors()` harmonization.
-- **Zero-Dependency Settings Studio:** Pure Android SDK Material Dark UI (`0` third-party runtime libraries, `0` permissions) with embedded live `GLSurfaceView` + live gyro preview, 4 presets (`Dojo Default`, `Satsui`, `Aurora`, `AMOLED`), and real-time GLSL uniform sliders.
+- **Aurora-Formed Oni Mask:** 18-step interleaved-gradient jittered upward geomagnetic Aurora curtains condense directly into the canonical lossless RGB-packed Dojo mask stencil with twinkling sky visibility, steady purple socket/iris glow, and zero-FBM violet-teal touch/unlock ripples.
+- **Clean Silhouette Occlusion & Foldable Framing:** Volumetric purple smoke billows strictly from behind the black foreground temple, stone lanterns, trees, and monoliths (`openBehindSil` matte), with aspect-safe cover framing across phones, tablets, and unfolded screens.
+- **4-Rotation Gimbal-Lock-Free 3D Gyro Parallax:** Quaternion local-frame tilt tracker (`GyroTiltTracker` on `TYPE_GAME_ROTATION_VECTOR`) remaps display rotations (`0°/90°/180°/270°`) without Euler gimbal lock, smoothly shifts depth layers with adjustable `0%–200%` Parallax Strength, and gently re-centers over `4.0 s`.
+- **Flagship Android System Integration:** True VSync `Choreographer` EGL render loop with automatic `EGL_CONTEXT_LOST` recovery, `directBootAware` device-protected storage for post-reboot lock-screen rendering, `onZoomChanged` depth push, `onCommand` wake/unlock flares, `PowerManager` thermal throttling (`MODERATE+` -> `30 fps`), LTPO `Surface.setFrameRate()`, dynamic Material You `onComputeColors()`, and Android 13+ Material You monochrome adaptive launcher icon.
+- **Zero-Dependency Settings Studio:** Pure Android SDK Material Dark UI (`0` third-party runtime libraries, `0` permissions, `~423 KB` signed R8 APK) with embedded live `GLSurfaceView`, toggleable **Lock Guide** overlay, active preset chips, `Auto / 60 / 30 FPS` cap, tactile haptics, and real-time GLSL uniform sliders.
 
-## Locked Default Parameters (`v1.0.0`)
+## Locked Default Parameters
 
 | Parameter | Default | Range |
 |---|---|---|
@@ -24,6 +23,8 @@ Native Android OpenGL ES 3.0 Live Wallpaper combining the official Shadow Counci
 | Dojo Mask Scale | `122%` | `55%–145%` |
 | Mask Vertical Position | `46%` | `32%–64%` |
 | Eye Glow Intensity | `145%` | `0%–150%` |
+| Gyro Parallax Strength | `100%` | `0%–200%` |
+| Frame Rate Cap | `Auto` (`60` / `30` on Saver/Thermal) | `Auto`, `60`, `30` |
 | Website Drifting Leaves / Embers / Gyro Parallax | `ON` / `OFF` / `ON` | Boolean |
 
 ## Requirements
