@@ -2,6 +2,19 @@
 
 All notable changes to **Shadow Council Dojo — Aurora Oni Live Wallpaper** are documented in this file.
 
+## [1.4.0] - 2026-12-17
+
+### Performance — 3-Pass Potato-Proof Pipeline & ARM Mali Optimization
+- **71.8× faster Default (`355.3 ms -> 4.95 ms`) & 111.2× faster Satsui (`635.8 ms -> 5.72 ms`)** on CPU SWANGLE DPU floor (`13.1×` Default / `23.6×` Satsui at full native `1080×2400` without any hardware GPU; `8.20×` at Redmi Note 14 Pro `MID_MOBILE` tier before hardware Valhall FP16 & TBDR gains).
+- **Pass 1 Adaptive Half-Res `3×RGBA8` MRT FBO (`dojo_atmos_frag.glsl`, `96 bpp` inside Mali 128-bit tile RAM):** Moved smooth atmospheric volume layers (ambient aurora `2` taps/curtain & `2–4` adaptive bands, dual-channel `7`-tap / Potato `3`-tap rising smoke, Satsui aura, and zero-trig complex-phasor upward aurora curtain ray march with mip-1 L1-cached mask lookup) into `mediump` FP16 with half-rate temporal amortization (`atmosUpdateDivisor = 2`) on Potato levels.
+- **Pass 2 Zero-Loop Native Composite (`dojo_frag.glsl`):** Removed 100% of `for`-loops, hash functions, per-pixel divisions, and vignette/cavity `sqrt()` calls; hoisted `uBgXform`, `uMaskXform`, `uAspect`, and `uFrameAux` to CPU; guarded `valleyBand` `exp()`; added `uSkipMaskNoise` Potato fast path; switched `uBackdrop`/`uMask`/`uLeaf` from trilinear to `GL_LINEAR_MIPMAP_NEAREST`.
+- **Pass 3 Batched Hardware Particle Quads (`dojo_sprite_vert/frag.glsl`):** Moved twinkling sky stars (occluded by `uBackdrop.a`), drifting dark maple leaves, and rising Satsui embers from fullscreen fragment loops into hardware-blended `GL_TRIANGLES` quads covering `< 3.5%` of screen pixels (`0` per-frame heap allocations, orphaned `GL_STREAM_DRAW` VBO).
+- **4-Tier GPU Classifier, Closed-Loop Governor & Hardware DPU Scaling (`AdaptivePerformance.kt`):** Added deterministic classification from flagship down to the literal ES 3.0 floor (`Adreno 304/306`, `PowerVR GE8100`, `Mali-T720`, `Mali-G31`, `PowerVR GE8320`, and all 3 Xiaomi Redmi Note 14 Pro GPUs: `Mali-G57 MC2`, `Mali-G615 MC2`, `Adreno 710`), closed-loop frame-time governor with hysteresis, tier-aware `FPS_AUTO` (`30 FPS` default on low/potato GPUs), and `SurfaceHolder.setFixedSize()` hardware DPU scaling strictly on low/potato levels with physical touch coordinate mapping.
+- **ARM Mali TBDR & HyperOS Responsiveness:** Added `glInvalidateFramebuffer` on Pass 1 FBO and `glClear(GL_COLOR_BUFFER_BIT)` fast tile-clear on Pass 2 (eliminating `13.2 MB/frame` DRAM readback on 1.5K screens), promoted `DojoWallpaperGL` `HandlerThread` to `Process.THREAD_PRIORITY_DISPLAY`, and paced `MainActivity` `GLSurfaceView` via `Choreographer` + `RENDERMODE_WHEN_DIRTY` (`<= 60 fps` instead of uncapped `120 fps`).
+
+### Fixed
+- **Non-Uniform Branch Mip-Derivative Border Seam:** Replaced implicit-LOD `texture(uMask, ...)` and `texture(uLeaf, ...)` inside non-uniform fragment branches with explicit `textureLod(..., 0.0)`, eliminating 1-pixel vertical border seams on SwiftShader/ANGLE/Mali (`DojoShaderContractTest` enforced).
+
 ## [1.3.0] - 2026-12-16
 
 ### Added — Production & Google Play 2026 Hardening

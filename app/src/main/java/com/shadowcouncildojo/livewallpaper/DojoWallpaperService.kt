@@ -22,7 +22,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.Choreographer
@@ -65,8 +67,13 @@ class DojoWallpaperService : WallpaperService() {
         private var sensorRegistered = false
         private var loggedFirstSensorSample = false
 
+        private val mainHandler = Handler(Looper.getMainLooper())
         private var renderLoop: ChoreographerEglLoop? = null
         private var engineVisible = false
+        private var physicalWidth = 0
+        private var physicalHeight = 0
+        private var appliedFixedW = 0
+        private var appliedFixedH = 0
         @Volatile
         private var powerSaveMode = false
         @Volatile
@@ -98,8 +105,30 @@ class DojoWallpaperService : WallpaperService() {
         private fun effectiveTargetFps(): Int = WallpaperSettings.resolveTargetFps(
             targetFpsPref = renderer.settings.targetFps,
             powerSaveMode = powerSaveMode,
-            thermalThrottled = thermalThrottled
+            thermalThrottled = thermalThrottled,
+            gpuAutoFps = renderer.gpuTier.autoTargetFps
         )
+
+        private fun syncDpuSurfaceScale(level: AtmosQualityLevel) {
+            mainHandler.post {
+                val holder = surfaceHolder ?: return@post
+                if (physicalWidth <= 0 || physicalHeight <= 0) return@post
+                val (targetW, targetH) = AdaptivePerfGovernor.computeSurfaceSize(physicalWidth, physicalHeight, level)
+                if (targetW == physicalWidth && targetH == physicalHeight) {
+                    if (appliedFixedW > 0 || appliedFixedH > 0) {
+                        appliedFixedW = 0
+                        appliedFixedH = 0
+                        runCatching { holder.setSizeFromLayout() }
+                        Log.i(TAG, "DPU surface restored to native ${physicalWidth}x${physicalHeight}")
+                    }
+                } else if (targetW != appliedFixedW || targetH != appliedFixedH) {
+                    appliedFixedW = targetW
+                    appliedFixedH = targetH
+                    runCatching { holder.setFixedSize(targetW, targetH) }
+                    Log.i(TAG, "DPU hardware scaling active: ${targetW}x${targetH} (physical ${physicalWidth}x${physicalHeight}, level=${level.index})")
+                }
+            }
+        }
 
         private fun refreshPowerAndFrameRate() {
             powerSaveMode = powerManager.isPowerSaveMode
@@ -196,9 +225,19 @@ class DojoWallpaperService : WallpaperService() {
             if (newRot != displayRotation) {
                 displayRotation = newRot
                 tiltTracker.reset()
+                if (appliedFixedW > 0 || appliedFixedH > 0) {
+                    appliedFixedW = 0
+                    appliedFixedH = 0
+                    runCatching { holder.setSizeFromLayout() }
+                }
+            }
+            if (width != appliedFixedW || height != appliedFixedH) {
+                physicalWidth = width
+                physicalHeight = height
             }
             renderLoop?.resize(width, height)
-            Log.i(TAG, "Surface resized: ${width}x${height} rot=$displayRotation")
+            syncDpuSurfaceScale(renderer.currentAtmosLevel)
+            Log.i(TAG, "Surface resized: ${width}x${height} physical=${physicalWidth}x${physicalHeight} rot=$displayRotation")
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
@@ -248,7 +287,11 @@ class DojoWallpaperService : WallpaperService() {
             resultRequested: Boolean
         ): Bundle? {
             when (action) {
-                WallpaperManager.COMMAND_TAP -> renderer.onTouchDown(x.toFloat(), y.toFloat())
+                WallpaperManager.COMMAND_TAP -> {
+                    val tw = if (physicalWidth > 0) physicalWidth else surfaceHolder.surfaceFrame.width()
+                    val th = if (physicalHeight > 0) physicalHeight else surfaceHolder.surfaceFrame.height()
+                    renderer.onTouchDown(x.toFloat(), y.toFloat(), tw, th)
+                }
                 CMD_KEYGUARD_GOING_AWAY, CMD_WAKING_UP -> {
                     renderer.onUnlockFlare()
                     if (engineVisible) renderLoop?.setPaused(false)
@@ -261,12 +304,19 @@ class DojoWallpaperService : WallpaperService() {
         override fun onTouchEvent(event: MotionEvent) {
             super.onTouchEvent(event)
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                renderer.onTouchDown(event.x, event.y)
+                val tw = if (physicalWidth > 0) physicalWidth else surfaceHolder.surfaceFrame.width()
+                val th = if (physicalHeight > 0) physicalHeight else surfaceHolder.surfaceFrame.height()
+                renderer.onTouchDown(event.x, event.y, tw, th)
             }
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
+            mainHandler.removeCallbacksAndMessages(null)
+            physicalWidth = 0
+            physicalHeight = 0
+            appliedFixedW = 0
+            appliedFixedH = 0
             unregisterTiltSensor()
             stopRenderLoop()
         }
@@ -379,7 +429,16 @@ class DojoWallpaperService : WallpaperService() {
                 holder = holder,
                 renderer = renderer,
                 initialTargetFps = effectiveTargetFps(),
-                initialPaused = !engineVisible
+                initialPaused = !engineVisible,
+                onPipelineReady = {
+                    mainHandler.post {
+                        refreshPowerAndFrameRate()
+                        syncDpuSurfaceScale(renderer.currentAtmosLevel)
+                    }
+                },
+                onQualityChanged = { level ->
+                    syncDpuSurfaceScale(level)
+                }
             ).also { it.start() }
         }
 
@@ -397,15 +456,19 @@ class DojoWallpaperService : WallpaperService() {
         private val holder: SurfaceHolder,
         private val renderer: DojoShaderRenderer,
         initialTargetFps: Int,
-        initialPaused: Boolean
+        initialPaused: Boolean,
+        private val onPipelineReady: () -> Unit,
+        private val onQualityChanged: (AtmosQualityLevel) -> Unit
     ) : Choreographer.FrameCallback {
 
-        private val thread = HandlerThread("DojoWallpaperGL")
+        private val thread = HandlerThread("DojoWallpaperGL", Process.THREAD_PRIORITY_DISPLAY)
         private lateinit var handler: Handler
         private var choreographer: Choreographer? = null
 
         @Volatile
         private var stopped = false
+        @Volatile
+        private var currentTargetFps: Int = initialTargetFps
         @Volatile
         private var minFrameIntervalNs: Long = intervalForFps(initialTargetFps)
 
@@ -438,6 +501,7 @@ class DojoWallpaperService : WallpaperService() {
         }
 
         fun setTargetFps(fps: Int) {
+            currentTargetFps = fps
             minFrameIntervalNs = intervalForFps(fps)
         }
 
@@ -450,6 +514,7 @@ class DojoWallpaperService : WallpaperService() {
                     unscheduleFrame()
                 } else {
                     renderer.resetClock()
+                    renderer.resetGovernorCounters()
                     lastRenderedNs = 0L
                     if (eglReady) scheduleFrame() else if (recoveryAttempts == 0) initializePipeline()
                 }
@@ -507,6 +572,7 @@ class DojoWallpaperService : WallpaperService() {
                 eglReady = true
                 recoveryAttempts = 0
                 lastRenderedNs = 0L
+                onPipelineReady()
                 if (!paused) scheduleFrame()
             } catch (t: Throwable) {
                 Log.e(TAG, "GL shader init error; scheduling recovery", t)
@@ -552,6 +618,7 @@ class DojoWallpaperService : WallpaperService() {
             }
 
             try {
+                val tStartNs = System.nanoTime()
                 renderer.drawFrame()
                 if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
                     val err = EGL14.eglGetError()
@@ -565,6 +632,11 @@ class DojoWallpaperService : WallpaperService() {
                         return
                     }
                 } else {
+                    val workMs = (System.nanoTime() - tStartNs) / 1_000_000f
+                    val intervalMs = if (lastRenderedNs != 0L) (frameTimeNanos - lastRenderedNs) / 1_000_000f else 0f
+                    if (renderer.recordFrameTiming(workMs, intervalMs, currentTargetFps)) {
+                        onQualityChanged(renderer.currentAtmosLevel)
+                    }
                     lastRenderedNs = frameTimeNanos
                     recoveryAttempts = 0
                 }

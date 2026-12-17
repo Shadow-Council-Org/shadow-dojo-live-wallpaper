@@ -18,6 +18,7 @@ import android.hardware.SensorManager
 import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -73,6 +74,20 @@ class MainActivity : Activity(), SensorEventListener {
     private var activityResumed = false
     private var suppressBindings = false
     private var showLockGuide = false
+    private var previewLastRenderNs = 0L
+    private var previewPacingActive = false
+
+    private val previewFrameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!previewPacingActive) return
+            val minIntervalNs = if (cfg.targetFps == 30) 29_000_000L else 14_000_000L
+            if (previewLastRenderNs == 0L || (frameTimeNanos - previewLastRenderNs) >= minIntervalNs) {
+                previewLastRenderNs = frameTimeNanos
+                glView.requestRender()
+            }
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
 
     private var cfg: WallpaperSettings = WallpaperSettings.DEFAULT
     private val syncBinders = ArrayList<(WallpaperSettings) -> Unit>(20)
@@ -128,14 +143,29 @@ class MainActivity : Activity(), SensorEventListener {
         renderer.settings = cfg
         syncUiFromConfig()
         glView.onResume()
+        startPreviewPacing()
         updateGyroSensorState()
     }
 
     override fun onPause() {
         activityResumed = false
+        stopPreviewPacing()
         stopGyroSensor()
         glView.onPause()
         super.onPause()
+    }
+
+    private fun startPreviewPacing() {
+        if (previewPacingActive) return
+        previewPacingActive = true
+        previewLastRenderNs = 0L
+        Choreographer.getInstance().postFrameCallback(previewFrameCallback)
+    }
+
+    private fun stopPreviewPacing() {
+        if (!previewPacingActive) return
+        previewPacingActive = false
+        Choreographer.getInstance().removeFrameCallback(previewFrameCallback)
     }
 
     override fun onDestroy() {
@@ -343,7 +373,7 @@ class MainActivity : Activity(), SensorEventListener {
                 override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) = renderer.onResize(width, height)
                 override fun onDrawFrame(gl: GL10?) = renderer.drawFrame()
             })
-            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
             contentDescription = getString(R.string.cd_preview)
             setOnTouchListener { v, ev ->
                 if (ev.actionMasked == MotionEvent.ACTION_DOWN) {

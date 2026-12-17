@@ -172,6 +172,9 @@ class DojoDeviceBenchmarkTest {
         val glslVersion: String
         val glInitMs: Double
         val isSoftwareRenderer: Boolean
+        val detectedTier: String
+        val detectedAtmosScale: Double
+        val detectedRaySteps: Int
         val warmupCount: Int
         val timedCount: Int
         val scenarios = mutableListOf<ScenarioStats>()
@@ -194,6 +197,9 @@ class DojoDeviceBenchmarkTest {
             renderer.onResize(portraitW, portraitH)
             GLES30.glFinish()
             glInitMs = (System.nanoTime() - t0) / 1_000_000.0
+            detectedTier = renderer.gpuTier.name
+            detectedAtmosScale = renderer.currentAtmosLevel.fboScale.toDouble()
+            detectedRaySteps = renderer.currentAtmosLevel.raySteps
             assertEquals("Zero GL errors after init", GLES30.GL_NO_ERROR, drainGlErrors())
 
             // 1. Default Preset (Portrait native resolution) + anti-theatrics pixel sanity
@@ -273,6 +279,43 @@ class DojoDeviceBenchmarkTest {
                 }
             )
 
+            // 5b. Explicit Mid-Range 2-Core Mali Profile (0.375x FBO, 10 ray steps, native surface)
+            val savedTier = renderer.gpuTier
+            renderer.setTierForBenchmark(GpuPerformanceTier.MID_MOBILE)
+            scenarios += runScenario(
+                renderer = renderer,
+                name = "mid_mobile_tier_portrait",
+                width = portraitW,
+                height = portraitH,
+                settings = WallpaperSettings.DEFAULT,
+                warmupFrames = warmupCount,
+                timedFrames = timedCount,
+                inspectPixels = true
+            )
+            // 5c. Potato DPU-Scaled 420p Profile (ULTRA_LOW level 4, half-rate Pass 1, hardware DPU cap)
+            renderer.setTierForBenchmark(GpuPerformanceTier.ULTRA_LOW)
+            val (dpuW, dpuH) = AdaptivePerfGovernor.computeSurfaceSize(portraitW, portraitH, renderer.currentAtmosLevel)
+            scenarios += runScenario(
+                renderer = renderer,
+                name = "potato_dpu_portrait",
+                width = dpuW,
+                height = dpuH,
+                settings = WallpaperSettings.DEFAULT,
+                warmupFrames = warmupCount,
+                timedFrames = timedCount,
+                inspectPixels = true
+            )
+            scenarios += runScenario(
+                renderer = renderer,
+                name = "potato_dpu_satsui",
+                width = dpuW,
+                height = dpuH,
+                settings = WallpaperSettings.PRESET_SHUN_GOKU_SATSU,
+                warmupFrames = warmupCount,
+                timedFrames = timedCount
+            )
+            renderer.setTierForBenchmark(savedTier)
+
             renderer.release()
         } finally {
             destroyOffscreenEgl(portraitEgl)
@@ -326,6 +369,9 @@ class DojoDeviceBenchmarkTest {
             put("glVersion", glVersion)
             put("glslVersion", glslVersion)
             put("isSoftwareRenderer", isSoftwareRenderer)
+            put("gpuTier", detectedTier)
+            put("atmosScale", detectedAtmosScale)
+            put("raySteps", detectedRaySteps)
             put("thermalStatus", thermalStatus)
             put("glInitMs", round3(glInitMs))
             put("eglRecoveryOk", eglRecoveryOk)

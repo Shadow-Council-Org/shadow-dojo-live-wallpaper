@@ -20,57 +20,113 @@ class DojoShaderContractTest {
     @Test
     fun shadersDeclareGlslEs300AndRequiredUniforms() {
         val vert = readRaw("dojo_vert.glsl")
+        val atmos = readRaw("dojo_atmos_frag.glsl")
         val frag = readRaw("dojo_frag.glsl")
+        val spVert = readRaw("dojo_sprite_vert.glsl")
+        val spFrag = readRaw("dojo_sprite_frag.glsl")
 
         assertTrue(vert.trimStart().startsWith("#version 300 es"))
         assertTrue("Vertex shader must use explicit aPos attribute (SwiftShader/ANGLE/PowerVR compatibility)", vert.contains("layout(location = 0) in vec2 aPos"))
+        assertTrue(atmos.trimStart().startsWith("#version 300 es"))
         assertTrue(frag.trimStart().startsWith("#version 300 es"))
+        assertTrue(spVert.trimStart().startsWith("#version 300 es"))
+        assertTrue(spFrag.trimStart().startsWith("#version 300 es"))
+        assertTrue("Pass 1 must default to mediump float for 2x ARM Mali Valhall FP16 throughput", atmos.contains("precision mediump float;"))
+        assertTrue("Pass 2 must default to mediump float for 2x ARM Mali Valhall FP16 throughput", frag.contains("precision mediump float;"))
+        assertTrue("Pass 3 must default to mediump float", spFrag.contains("precision mediump float;"))
+        assertTrue("Pass 1 must declare 3 MRT outputs", atmos.contains("layout(location = 0) out") && atmos.contains("layout(location = 1) out") && atmos.contains("layout(location = 2) out"))
 
         val requiredUniforms = listOf(
-            "uRes", "uTime", "uSwipe", "uZoom", "uTilt",
+            "uAspect", "uTime", "uZoom",
             "uSatsui", "uAurora", "uAuroraTeal", "uSmoke",
-            "uMaskScale", "uMaskY", "uMaskDarken", "uMaskFx", "uEyeGlow",
-            "uSurge", "uSurgeOrigin", "uStarPhase",
-            "uShowLeaves", "uShowEmbers", "uAmoled",
-            "uBackdrop", "uMask", "uLeaf", "uNoise"
+            "uMaskDarken", "uEyeGlow",
+            "uSurge", "uSurgeOrigin", "uStarPhase", "uAmoled", "uSkipMaskNoise",
+            "uBgXform", "uMaskXform", "uFrameAux",
+            "uBackdrop", "uMask", "uNoise",
+            "uAtmosSky", "uAtmosSmoke", "uAtmosRay"
         )
         for (u in requiredUniforms) {
-            assertTrue("Missing uniform $u in dojo_frag.glsl", Regex("uniform\\s+\\w+\\s+$u\\b").containsMatchIn(frag))
+            assertTrue("Missing uniform $u in dojo_frag.glsl", Regex("uniform\\s+(?:(?:highp|mediump|lowp)\\s+)?\\w+\\s+$u\\b").containsMatchIn(frag))
         }
+        val requiredAtmosUniforms = listOf(
+            "uAspect", "uTime", "uSwipe", "uTilt", "uMaskXform",
+            "uSatsui", "uAurora", "uAuroraTeal", "uSmoke",
+            "uMaskFx", "uSurge", "uSurgeOrigin",
+            "uRaySteps", "uAuroraCurtains", "uFastSmoke", "uRayPhasor", "uRayExpStep", "uMask", "uNoise"
+        )
+        for (u in requiredAtmosUniforms) {
+            assertTrue("Missing uniform $u in dojo_atmos_frag.glsl", Regex("uniform\\s+(?:(?:highp|mediump|lowp)\\s+)?\\w+\\s+$u\\b").containsMatchIn(atmos))
+        }
+        assertTrue("Pass 3 sprite shader must declare uSpriteKind", spFrag.contains("uniform int uSpriteKind"))
+        assertTrue("Pass 3 sprite shader must bind uBackdrop and uLeaf", spFrag.contains("uBackdrop") && spFrag.contains("uLeaf"))
     }
 
     @Test
     fun fragmentShaderPreventsKnownVisualRegressions() {
+        val atmos = readRaw("dojo_atmos_frag.glsl")
         val frag = readRaw("dojo_frag.glsl")
-        // No atan() branch-cut artifacts
+        val spFrag = readRaw("dojo_sprite_frag.glsl")
+        // No atan() branch-cut artifacts in any pass
         assertFalse("atan() branch cut must not appear in dojo_frag.glsl", frag.contains("atan("))
+        assertFalse("atan() branch cut must not appear in dojo_atmos_frag.glsl", atmos.contains("atan("))
+        assertFalse("atan() branch cut must not appear in dojo_sprite_frag.glsl", spFrag.contains("atan("))
         // No removed side mouth smoke textures
         assertFalse(frag.contains("uSmokeL"))
         assertFalse(frag.contains("uSmokeR"))
         // No rectangular sky clipping box
         assertFalse(frag.contains("inMaskBounds"))
-        // Mask has zero idle uTime bobbing when still, and subtle gyro parallax when phone tilts
-        assertTrue(frag.contains("vec2 maskCenterUv = vec2(0.5 - uTilt.x * 0.018, 1.0 - uMaskY + uTilt.y * 0.014);"))
-        // Smoke stays cleanly behind black bottom silhouettes
+        // Smoke stays cleanly behind black bottom silhouettes at full resolution
         assertTrue(frag.contains("openBehindSil"))
+        // CPU-hoisted mask transform preserves exact zero-bobbing center formula
+        val renderer = listOf(
+            File("src/main/java/com/shadowcouncildojo/livewallpaper/DojoShaderRenderer.kt"),
+            File("app/src/main/java/com/shadowcouncildojo/livewallpaper/DojoShaderRenderer.kt")
+        ).first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue(renderer.contains("val maskCenterX = 0.5f - tiltX * 0.018f"))
+        assertTrue(renderer.contains("val maskCenterY = 1.0f - maskY + tiltY * 0.014f"))
     }
 
     @Test
     fun fragmentShaderPreservesCriticalPerformanceGuards() {
+        val atmos = readRaw("dojo_atmos_frag.glsl")
         val frag = readRaw("dojo_frag.glsl")
+        val spFrag = readRaw("dojo_sprite_frag.glsl")
+        // Pass 2 native composite MUST have ZERO for-loops (stars/leaves/embers run in Pass 3 hardware sprites)
+        assertFalse("Pass 2 dojo_frag.glsl must have zero for-loops for ultra-low GPU performance", frag.contains("for ("))
         // Satsui FBM must never run when default uSatsui == 0
-        assertTrue("Missing uSatsui early-out guard", frag.contains("if (uSatsui > 0.005)"))
-        // Smoke FBM must early-out on black foreground silhouettes & upper sky
-        assertTrue("Missing openBehindSil early-out guard", frag.contains("openBehindSil > 0.002"))
+        assertTrue("Missing uSatsui early-out guard in Pass 1", atmos.contains("if (uSatsui > 0.005)"))
+        // Smoke composite must early-out on black foreground silhouettes
+        assertTrue("Missing openBehindSil early-out guard in Pass 2", frag.contains("openBehindSil > 0.002"))
         // Hardware-bilinear RG8 noise LUT must back vnoise/vnoise2
-        assertTrue("Missing hardware-bilinear uNoise LUT lookup", frag.contains("textureLod(uNoise,"))
-        // Aurora mask ray march must jump past empty sky (iStart) and exit early when sy >= 1.0
-        assertTrue("Missing iStart ray-march jump", frag.contains("int iStart ="))
-        assertTrue("Missing early-break on sy >= 1.0 in ray march", frag.contains("if (sy >= 1.0) break;"))
+        assertTrue("Missing hardware-bilinear uNoise LUT lookup in Pass 1", atmos.contains("textureLod(uNoise,"))
+        // Aurora mask ray march must jump past empty sky (iStart), break early on sy >= 1.0, and use zero-trig phasors
+        assertTrue("Missing iStart ray-march jump", atmos.contains("int iStart ="))
+        assertTrue("Missing early-break on sy >= 1.0 in ray march", atmos.contains("if (sy >= 1.0) break;"))
+        val rayLoopStart = atmos.indexOf("for (int i = iStart; i < steps; i++)")
+        assertTrue("Missing adaptive ray-march loop", rayLoopStart >= 0)
+        val rayLoopBody = atmos.substring(rayLoopStart, atmos.indexOf("rayAccum *=", rayLoopStart))
+        assertFalse("Ray-march loop must not call sin() per step (use uRayPhasor)", rayLoopBody.contains("sin("))
+        assertFalse("Ray-march loop must not call exp() per step (use uRayExpStep)", rayLoopBody.contains("exp("))
         // Aurora curtain loop must pre-reject pixels analytically below curtain band
-        assertTrue("Missing aurora pre-reject guard", frag.contains("if (p.y < baseH - 0.24) continue;"))
-        // Leaf AABB cull must reject off-leaf pixels before cos/sin/texture
-        assertTrue("Missing leaf AABB reject", frag.contains("if (abs(rel.x) > sz * 0.75 || abs(rel.y) > sz * 0.75) continue;"))
+        assertTrue("Missing aurora pre-reject guard", atmos.contains("if (p.y < baseH - 0.24) continue;"))
+        // Non-uniform branch mask/leaf lookups must use explicit textureLod(..., 0.0) to prevent mip-derivative seams
+        assertTrue("uMask lookup inside inMaskRect must use explicit textureLod(..., 0.0)", frag.contains("textureLod(uMask, maskUv, 0.0)"))
+        assertTrue("uLeaf lookup in Pass 3 must use explicit textureLod(..., 0.0)", spFrag.contains("textureLod(uLeaf,"))
+        // Renderer must enforce ARM Mali TBDR tile discard & fast clear + Potato half-rate amortization
+        val renderer = listOf(
+            File("src/main/java/com/shadowcouncildojo/livewallpaper/DojoShaderRenderer.kt"),
+            File("app/src/main/java/com/shadowcouncildojo/livewallpaper/DojoShaderRenderer.kt")
+        ).first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue("Pass 1 must call glInvalidateFramebuffer for Mali TBDR", renderer.contains("glInvalidateFramebuffer("))
+        assertTrue("Pass 2 must call glClear(GL_COLOR_BUFFER_BIT) for Mali TBDR fast clear", renderer.contains("glClear(GLES30.GL_COLOR_BUFFER_BIT)"))
+        assertTrue("Pass 1 must support half-rate temporal amortization", renderer.contains("atmosUpdateDivisor"))
+        // Service must use DISPLAY thread priority & DPU setFixedSize scaling
+        val svc = listOf(
+            File("src/main/java/com/shadowcouncildojo/livewallpaper/DojoWallpaperService.kt"),
+            File("app/src/main/java/com/shadowcouncildojo/livewallpaper/DojoWallpaperService.kt")
+        ).first { it.exists() }.readText(Charsets.UTF_8)
+        assertTrue("Render thread must use THREAD_PRIORITY_DISPLAY", svc.contains("THREAD_PRIORITY_DISPLAY"))
+        assertTrue("Service must wire hardware DPU setFixedSize scaling", svc.contains("setFixedSize("))
     }
 
     @Test

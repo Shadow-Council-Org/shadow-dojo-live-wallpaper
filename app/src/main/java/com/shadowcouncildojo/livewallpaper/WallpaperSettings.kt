@@ -122,14 +122,20 @@ data class WallpaperSettings(
         )
 
         /**
-         * Resolves effective target FPS respecting user cap, Battery Saver, and Thermal throttling.
+         * Resolves effective target FPS respecting user cap, Battery Saver, Thermal throttling,
+         * and hardware GPU tier ceiling (ultra-low/entry GPUs default FPS_AUTO to 30 FPS).
          */
-        fun resolveTargetFps(targetFpsPref: Int, powerSaveMode: Boolean, thermalThrottled: Boolean): Int {
+        fun resolveTargetFps(
+            targetFpsPref: Int,
+            powerSaveMode: Boolean,
+            thermalThrottled: Boolean,
+            gpuAutoFps: Int = 60
+        ): Int {
             if (thermalThrottled) return 30
             return when (targetFpsPref) {
                 30 -> 30
                 60 -> 60
-                else -> if (powerSaveMode) 30 else 60
+                else -> if (powerSaveMode) 30 else gpuAutoFps.coerceIn(30, 60)
             }
         }
 
