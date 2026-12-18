@@ -2,6 +2,17 @@
 
 All notable changes to **Shadow Council Dojo — Aurora Oni Live Wallpaper** are documented in this file.
 
+## [1.5.0] - 2026-12-18
+
+### Added — Official Dojo Mask Branding & Google Play Store Deployment Kit
+- **Official Shadow Council Dojo Mask Launcher Icon:** Replaced the legacy pale-lavender launcher icon with the canonical crimson/white/black/violet-eyed Dojo Mask (`432×432` `xxxhdpi` lossless WebP `ic_launcher_fg.webp`), radial obsidian-violet adaptive background (`drawable/ic_launcher_bg.xml`), true-transparent `#FFFFFF` Material You monochrome layer (`ic_launcher_mono.webp`), and `android:roundIcon="@mipmap/ic_launcher"`.
+- **Clean Borderless Wallpaper Picker Thumbnail:** Replaced the legacy mockup preview (`drawable-nodpi/wallpaper_thumb.webp`) with a genuine borderless `540×960` OpenGL ES 3.0 render (`0` fake camera punch-hole or gesture pill).
+- **Google Play Store 2026 Storefront & Compliance Kit (`store/google-play/`):**
+  - `play-store-icon-512.png` (`512×512` 24-bit RGB PNG, `< 1 MB`), `feature-graphic-1024x500.png` (`1024×500` 24-bit RGB PNG), 5 authentic `1080×1920` (`9:16`, `<= 2:1`) phone screenshots, and `1920×1200` (`16:10`) 10-inch tablet screenshot captured via `DojoStoreCaptureTest`.
+  - `PRIVACY_POLICY.md`, host-ready `docs/privacy-policy.html`, `store/google-play/PLAY_STORE_DEPLOYMENT.md` (verified character limits, Data Safety, IARC Content Rating, Play App Signing & Closed Testing checklist), and `store/google-play/SHA256SUMS.txt`.
+  - Added `<uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" />` to preserve Play Store device catalog eligibility on non-gyro Android devices.
+  - Added automated PNG IHDR header, 24-bit RGB, `<= 2:1` aspect ratio, file-size, manifest, and Dojo Mask icon assertions to `DojoShaderContractTest.kt`.
+
 ## [1.4.0] - 2026-12-17
 
 ### Performance — 3-Pass Potato-Proof Pipeline & ARM Mali Optimization

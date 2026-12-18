@@ -2,14 +2,14 @@
 
 <p align="left">
   <a href="https://github.com/Shadow-Council-Org/shadow-dojo-live-wallpaper/actions/workflows/android-ci.yml"><img src="https://github.com/Shadow-Council-Org/shadow-dojo-live-wallpaper/actions/workflows/android-ci.yml/badge.svg" alt="Android CI"></a>
-  <a href="https://github.com/Shadow-Council-Org/shadow-dojo-live-wallpaper/releases/tag/v1.4.0"><img src="https://img.shields.io/badge/release-v1.4.0-7B2FF7?style=flat-square" alt="Release v1.4.0"></a>
+  <a href="https://github.com/Shadow-Council-Org/shadow-dojo-live-wallpaper/releases/tag/v1.5.0"><img src="https://img.shields.io/badge/release-v1.5.0-7B2FF7?style=flat-square" alt="Release v1.5.0"></a>
   <img src="https://img.shields.io/badge/Android-API%2026%E2%80%9336%20(8.0%E2%80%9316)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android API 26-36">
   <img src="https://img.shields.io/badge/OpenGL%20ES-3.0%20%C2%B7%203--Pass%20MRT%2BSprites-12E0B0?style=flat-square" alt="OpenGL ES 3.0 3-Pass">
   <img src="https://img.shields.io/badge/30%20FPS%20Floor-Adreno%20304%20%7C%20GE8100%20%7C%20Mali--T720%20%7C%201%20GB%20RAM-6366F1?style=flat-square" alt="30 FPS Hardware Floor">
 </p>
 <p align="left">
-  <img src="https://img.shields.io/badge/Signed%20APK-438%20KB%20%C2%B7%2016%20KB%20Aligned-8B5CF6?style=flat-square" alt="Signed APK 438 KB">
-  <img src="https://img.shields.io/badge/Play%20AAB-454%20KB%20%C2%B7%20v2%2Fv3%20Signed-0EA5E9?style=flat-square" alt="Play AAB 454 KB">
+  <img src="https://img.shields.io/badge/Signed%20APK-454%20KB%20%C2%B7%2016%20KB%20Aligned-8B5CF6?style=flat-square" alt="Signed APK 454 KB">
+  <img src="https://img.shields.io/badge/Play%20AAB-469%20KB%20%C2%B7%20v2%2Fv3%20Signed-0EA5E9?style=flat-square" alt="Play AAB 469 KB">
   <img src="https://img.shields.io/badge/Runtime%20Deps-0%20%C2%B7%20Pure%20Android%20SDK-10B981?style=flat-square" alt="Zero Runtime Dependencies">
   <img src="https://img.shields.io/badge/Permissions-0%20Requested%20%C2%B7%20OWASP%20Hardened-22C55E?style=flat-square" alt="Zero Permissions">
   <img src="https://img.shields.io/badge/Lint%20%26%20Tests-0%20Warnings%20%C2%B7%2020--Target%20Matrix-A855F7?style=flat-square" alt="Zero Warnings and 20-Target Matrix">
@@ -27,7 +27,7 @@ Native Android OpenGL ES 3.0 Live Wallpaper combining the official Shadow Counci
 - **4-Tier GPU Classifier, Closed-Loop Governor & Hardware DPU Scaling:** `AdaptivePerformance` classifies `FLAGSHIP`, `MID_MOBILE` (Redmi Note 14 Pro 4G/5G/Pro+ at 100% native resolution, `0.375×` FBO, `60 FPS`), `LOW_MOBILE`, and `ULTRA_LOW` (`30 FPS` auto default + `SurfaceHolder.setFixedSize()` hardware DPU scaling with native touch coordinate preservation), and adapts dynamically under thermal load with hysteresis.
 - **4-Rotation Gimbal-Lock-Free 3D Gyro Parallax:** Quaternion local-frame tilt tracker (`GyroTiltTracker` on `TYPE_GAME_ROTATION_VECTOR`) remaps display rotations (`0°/90°/180°/270°`) without Euler gimbal lock, smoothly shifts depth layers with adjustable `0%–200%` Parallax Strength, and gently re-centers over `4.0 s`.
 - **Flagship Android System Integration:** True VSync `Choreographer` EGL render loop on `Process.THREAD_PRIORITY_DISPLAY` with automatic `EGL_CONTEXT_LOST` recovery, `directBootAware` device-protected storage for post-reboot lock-screen rendering, `onZoomChanged` depth push, `onCommand` wake/unlock flares, `PowerManager` thermal throttling (`MODERATE+` -> `30 fps`), LTPO `Surface.setFrameRate()`, dynamic Material You `onComputeColors()`, and Android 13+ monochrome adaptive launcher icon.
-- **Zero-Dependency Settings Studio:** Pure Android SDK Material Dark UI (`0` third-party runtime libraries, `0` permissions, `~438 KB` signed R8 APK, `<= 60 fps` Choreographer-paced preview) with toggleable **Lock Guide** overlay, WCAG AAA `48dp` touch targets, active preset chips, `Auto / 60 / 30 FPS` cap, tactile haptics, and real-time GLSL uniform sliders.
+- **Zero-Dependency Settings Studio:** Pure Android SDK Material Dark UI (`0` third-party runtime libraries, `0` permissions, `~454 KB` signed R8 APK, `<= 60 fps` Choreographer-paced preview) with toggleable **Lock Guide** overlay, WCAG AAA `48dp` touch targets, active preset chips, `Auto / 60 / 30 FPS` cap, tactile haptics, and real-time GLSL uniform sliders.
 
 ## Performance & Minimum Hardware Requirements
 
@@ -112,10 +112,18 @@ keyAlias=shadow-dojo-release
 keyPassword=YOUR_KEY_PASSWORD
 ```
 
+## Google Play Store Deployment Kit
+
+Production Google Play Console assets and compliance documentation live in `store/google-play/`:
+- **Submission Playbook & Char-Verified Listing Copy:** `store/google-play/PLAY_STORE_DEPLOYMENT.md`
+- **Play Store Graphics (24-bit RGB PNG, `<= 2:1` contract-tested):** `play-store-icon-512.png` (`512×512`), `feature-graphic-1024x500.png` (`1024×500`), 5 phone screenshots (`1080×1920`, `9:16`), and 10-inch tablet screenshot (`1920×1200`, `16:10`).
+- **Privacy Policy (Zero Data / Zero Permissions):** `PRIVACY_POLICY.md` and standalone web page `docs/privacy-policy.html`.
+- **Signed Release Bundle:** `./gradlew bundleRelease` -> `app/build/outputs/bundle/release/app-release.aab` (`469 KB`, `proguard.map` embedded, `0` `.so` libs, `targetSdk = 36`).
+
 ## Install via ADB
 
 ```bash
-adb install -r shadow-dojo-live-wallpaper-v1.4.0.apk
+adb install -r shadow-dojo-live-wallpaper-v1.5.0.apk
 ```
 
 Open **Shadow Council Dojo** from your app drawer and tap **Set as Live Wallpaper**.

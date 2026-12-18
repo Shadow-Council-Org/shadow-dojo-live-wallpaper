@@ -138,22 +138,77 @@ class DojoShaderContractTest {
 
         // Zero dangerous or normal permissions requested
         assertFalse("App must not declare any <uses-permission>", manifest.contains("<uses-permission"))
-        // Hardened Android manifest flags (OWASP MASVS)
+        // Hardened Android manifest flags (OWASP MASVS) + Google Play catalog metadata
         assertTrue("allowBackup must be false", manifest.contains("android:allowBackup=\"false\""))
         assertTrue("Android 12+ dataExtractionRules must be wired", manifest.contains("android:dataExtractionRules=\"@xml/data_extraction_rules\""))
         assertTrue("usesCleartextTraffic must be false", manifest.contains("android:usesCleartextTraffic=\"false\""))
+        assertTrue("roundIcon must be declared for round OEM launchers", manifest.contains("android:roundIcon=\"@mipmap/ic_launcher\""))
+        assertTrue(
+            "Gyroscope must be declared optional so non-gyro Android devices stay eligible on Google Play",
+            Regex("""android:name="android\.hardware\.sensor\.gyroscope"\s+android:required="false"""").containsMatchIn(manifest)
+        )
         assertTrue("WallpaperService must require BIND_WALLPAPER", manifest.contains("android:permission=\"android.permission.BIND_WALLPAPER\""))
         assertTrue("WallpaperService must support Direct Boot", manifest.contains("android:directBootAware=\"true\""))
         assertFalse("MainActivity must not lock portrait on Android 16+ large screens", manifest.contains("screenOrientation=\"portrait\""))
-        // Android 13+ adaptive + monochrome Material You icon exists in minSdk-26 clean mipmap-anydpi
+        // Android 13+ Dojo Mask adaptive + monochrome Material You icon exists in minSdk-26 clean mipmap-anydpi
         val adaptiveIcon = listOf(File("src/main/res/mipmap-anydpi/ic_launcher.xml"), File("app/src/main/res/mipmap-anydpi/ic_launcher.xml"))
             .first { it.exists() }.readText(Charsets.UTF_8)
         assertTrue("Adaptive icon must include monochrome layer for Material You", adaptiveIcon.contains("<monochrome"))
+        assertTrue("Adaptive icon background must reference Dojo radial drawable", adaptiveIcon.contains("@drawable/ic_launcher_bg"))
+        assertTrue(
+            "Dojo adaptive background drawable must exist",
+            File("src/main/res/drawable/ic_launcher_bg.xml").isFile ||
+                File("app/src/main/res/drawable/ic_launcher_bg.xml").isFile
+        )
+        val fgIcon = listOf(File("src/main/res/mipmap-xxxhdpi/ic_launcher_fg.webp"), File("app/src/main/res/mipmap-xxxhdpi/ic_launcher_fg.webp"))
+            .first { it.exists() }
+        val monoIcon = listOf(File("src/main/res/mipmap-xxxhdpi/ic_launcher_mono.webp"), File("app/src/main/res/mipmap-xxxhdpi/ic_launcher_mono.webp"))
+            .first { it.exists() }
+        assertTrue("Dojo Mask xxxhdpi foreground icon must be present (> 10 KB)", fgIcon.length() > 10_000L)
+        assertTrue("Dojo Mask xxxhdpi monochrome icon must be present (> 4 KB)", monoIcon.length() > 4_000L)
         assertTrue(
             "Wallpaper thumb must live in drawable-nodpi (no density scaling artifacts)",
             File("src/main/res/drawable-nodpi/wallpaper_thumb.webp").isFile ||
                 File("app/src/main/res/drawable-nodpi/wallpaper_thumb.webp").isFile
         )
+        // Google Play Store compliance & storefront assets
+        val repoRoot = if (File("../PRIVACY_POLICY.md").isFile) File("..") else File(".")
+        assertTrue("PRIVACY_POLICY.md must exist for Google Play compliance", File(repoRoot, "PRIVACY_POLICY.md").isFile)
+        assertTrue("docs/privacy-policy.html must exist for web hosting", File(repoRoot, "docs/privacy-policy.html").isFile)
+        assertTrue("Play Store deployment guide must exist", File(repoRoot, "store/google-play/PLAY_STORE_DEPLOYMENT.md").isFile)
+
+        fun readPngHeader(f: File): Triple<Int, Int, Int> {
+            assertTrue("Missing PNG asset: ${f.path}", f.isFile && f.length() > 32L)
+            val b = f.inputStream().use { ins -> ByteArray(26).also { ins.read(it) } }
+            assertTrue("Invalid PNG signature in ${f.name}", b[0] == 0x89.toByte() && b[1] == 0x50.toByte() && b[2] == 0x4E.toByte() && b[3] == 0x47.toByte())
+            val w = ((b[16].toInt() and 0xFF) shl 24) or ((b[17].toInt() and 0xFF) shl 16) or ((b[18].toInt() and 0xFF) shl 8) or (b[19].toInt() and 0xFF)
+            val h = ((b[20].toInt() and 0xFF) shl 24) or ((b[21].toInt() and 0xFF) shl 16) or ((b[22].toInt() and 0xFF) shl 8) or (b[23].toInt() and 0xFF)
+            val colorType = b[25].toInt() and 0xFF // 2 = truecolor RGB (24-bit, no alpha)
+            return Triple(w, h, colorType)
+        }
+
+        val playIcon = File(repoRoot, "store/google-play/play-store-icon-512.png")
+        val (iw, ih, ict) = readPngHeader(playIcon)
+        assertTrue("Play Store icon must be 512x512 RGB (no alpha), got ${iw}x${ih} ct=$ict", iw == 512 && ih == 512 && ict == 2)
+        assertTrue("Play Store icon must be <= 1 MB", playIcon.length() <= 1_048_576L)
+
+        val featGraphic = File(repoRoot, "store/google-play/feature-graphic-1024x500.png")
+        val (fw, fh, fct) = readPngHeader(featGraphic)
+        assertTrue("Feature graphic must be 1024x500 RGB (no alpha), got ${fw}x${fh} ct=$fct", fw == 1024 && fh == 500 && fct == 2)
+        assertTrue("Feature graphic must be <= 15 MB", featGraphic.length() <= 15 * 1_048_576L)
+
+        val shotsDir = File(repoRoot, "store/google-play/screenshots")
+        val shots = shotsDir.listFiles { f -> f.isFile && f.name.endsWith(".png") }?.sortedBy { it.name }.orEmpty()
+        assertTrue("Expected at least 6 Play Store screenshots (5 phone + 1 tablet), found ${shots.size}", shots.size >= 6)
+        for (shot in shots) {
+            val (sw, sh, sct) = readPngHeader(shot)
+            val minDim = minOf(sw, sh)
+            val maxDim = maxOf(sw, sh)
+            assertTrue("${shot.name} must be 24-bit RGB PNG (no alpha), got ct=$sct", sct == 2)
+            assertTrue("${shot.name} dimensions ${sw}x${sh} must be in 320..3840 px", minDim >= 320 && maxDim <= 3840)
+            assertTrue("${shot.name} aspect ratio ${maxDim}/${minDim} exceeds Google Play 2:1 limit", maxDim <= minDim * 2)
+            assertTrue("${shot.name} exceeds 8 MB Google Play screenshot limit", shot.length() <= 8 * 1_048_576L)
+        }
         // Google Play 2026 targetSdk >= 36 & strict zero-warning lint enforcement
         assertTrue("targetSdk must be >= 36 for Google Play production", Regex("""targetSdk\s*=\s*(3[6-9]|[4-9]\d)""").containsMatchIn(gradle))
         assertTrue("Lint must enforce warningsAsErrors = true", gradle.contains("warningsAsErrors = true"))
