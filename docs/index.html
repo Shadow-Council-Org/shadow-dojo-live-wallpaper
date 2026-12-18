@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shadow Council Dojo — Aurora Oni Live Wallpaper</title>
+  <meta name="description" content="Official Android OpenGL ES 3.0 live wallpaper by Shadow Council Dojo. Procedural Aurora Oni mask, volumetric smoke, 3D gyro parallax, zero permissions, zero ads.">
+  <link rel="icon" type="image/png" href="assets/icon-512.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #08070d;
+      --surface: #12101d;
+      --border: #282342;
+      --text: #f4f4f7;
+      --muted: #b4b2c7;
+      --violet: #8b5cf6;
+      --violet-bright: #c4b5fd;
+      --mint: #12e0b0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px 56px;
+      background: radial-gradient(circle at 50% 0%, #1d1038 0%, var(--bg) 58%);
+      color: var(--text);
+      font: 16px/1.6 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    main {
+      max-width: 860px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      margin-bottom: 24px;
+    }
+    .app-icon {
+      width: 76px;
+      height: 76px;
+      border-radius: 18px;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+      box-shadow: 0 8px 28px rgba(139, 92, 246, 0.25);
+    }
+    .eyebrow {
+      margin: 0 0 4px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--mint);
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(1.5rem, 3.2vw, 2.1rem);
+      line-height: 1.2;
+      color: #ffffff;
+    }
+    .subtitle {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 0.96rem;
+    }
+    .hero {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 1.12rem;
+      color: var(--violet-bright);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .pill {
+      background: #19152a;
+      border: 1px solid #302854;
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .pill strong {
+      display: block;
+      color: #ffffff;
+      margin-bottom: 4px;
+      font-size: 0.95rem;
+    }
+    .pill span {
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 8px;
+    }
+    .btn {
+      display: inline-block;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: #1a162d;
+    }
+    .btn.primary {
+      background: #6d28d9;
+      border-color: #8b5cf6;
+      color: #ffffff;
+    }
+    .btn:hover, .btn:focus-visible {
+      border-color: var(--mint);
+      outline: 2px solid var(--mint);
+      outline-offset: 2px;
+    }
+    footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.88rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    a { color: var(--mint); }
+    code {
+      background: #1f1a36;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: var(--violet-bright);
+      font-size: 0.9em;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img class="app-icon" src="assets/icon-512.png" alt="Shadow Council Dojo Mask App Icon" width="76" height="76">
+      <div>
+        <p class="eyebrow">Shadow Council Dojo</p>
+        <h1>Aurora Oni Live Wallpaper</h1>
+        <p class="subtitle">Native Android OpenGL ES 3.0 Live Wallpaper &middot; <code>com.shadowcouncildojo.livewallpaper</code></p>
+      </div>
+    </header>
+
+    <img class="hero" src="assets/feature-graphic.png" alt="Shadow Council Dojo Aurora Oni Live Wallpaper Feature Banner" width="1024" height="500">
+
+    <section class="card" aria-labelledby="features-heading">
+      <h2 id="features-heading">Key Capabilities</h2>
+      <div class="grid">
+        <div class="pill">
+          <strong>3-Pass OpenGL ES 3.0 Engine</strong>
+          <span>Adaptive half-res volumetric aurora &amp; smoke, zero-loop native composite, and hardware particle quads.</span>
+        </div>
+        <div class="pill">
+          <strong>3D Gyro Depth Parallax</strong>
+          <span>Gimbal-lock-free quaternion tilt tracking with automatic posture re-centering and 4-rotation support.</span>
+        </div>
+        <div class="pill">
+          <strong>Zero Permissions &amp; Offline</strong>
+          <span>Zero Android permissions, zero ads, zero trackers, zero third-party runtime dependencies.</span>
+        </div>
+        <div class="pill">
+          <strong>Android 8.0 &ndash; 16 Ready</strong>
+          <span>Direct Boot aware, Battery Saver &amp; thermal 30 FPS throttling, Material You colors &amp; monochrome icon.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="links-heading">
+      <h2 id="links-heading">Documentation &amp; Compliance</h2>
+      <div class="actions">
+        <a class="btn primary" href="privacy-policy.html">Privacy Policy</a>
+        <a class="btn" href="https://github.com/Shadow-Council-Org/shadow-dojo-live-wallpaper">Source Repository</a>
+        <a class="btn" href="https://www.shadowcouncildojo.com">Shadow Council Dojo</a>
+      </div>
+    </section>
+
+    <footer>
+      <span>&copy; 2026 Shadow Council Dojo</span>
+      <span><a href="privacy-policy.html">Privacy Policy</a> &middot; <a href="https://www.shadowcouncildojo.com">shadowcouncildojo.com</a></span>
+    </footer>
+  </main>
+</body>
+</html>

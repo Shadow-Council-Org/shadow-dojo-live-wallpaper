@@ -171,10 +171,20 @@ class DojoShaderContractTest {
             File("src/main/res/drawable-nodpi/wallpaper_thumb.webp").isFile ||
                 File("app/src/main/res/drawable-nodpi/wallpaper_thumb.webp").isFile
         )
-        // Google Play Store compliance & storefront assets
+        // Google Play Store compliance, GitHub Pages & storefront assets
         val repoRoot = if (File("../PRIVACY_POLICY.md").isFile) File("..") else File(".")
         assertTrue("PRIVACY_POLICY.md must exist for Google Play compliance", File(repoRoot, "PRIVACY_POLICY.md").isFile)
-        assertTrue("docs/privacy-policy.html must exist for web hosting", File(repoRoot, "docs/privacy-policy.html").isFile)
+        assertTrue("docs/.nojekyll must exist for GitHub Pages static delivery", File(repoRoot, "docs/.nojekyll").isFile)
+        val pagesIndex = File(repoRoot, "docs/index.html")
+        val pagesPrivacy = File(repoRoot, "docs/privacy-policy.html")
+        val pagesPrivacyAlias = File(repoRoot, "docs/privacy-policy/index.html")
+        for (htmlFile in listOf(pagesIndex, pagesPrivacy, pagesPrivacyAlias)) {
+            assertTrue("Missing GitHub Pages file: ${htmlFile.path}", htmlFile.isFile)
+            val html = htmlFile.readText(Charsets.UTF_8)
+            assertTrue("${htmlFile.path} must identify com.shadowcouncildojo.livewallpaper", html.contains("com.shadowcouncildojo.livewallpaper"))
+            assertTrue("${htmlFile.path} must identify Shadow Council Dojo", html.contains("Shadow Council Dojo"))
+            assertFalse("${htmlFile.path} must contain zero external/inline <script> trackers", html.contains("<script", ignoreCase = true))
+        }
         assertTrue("Play Store deployment guide must exist", File(repoRoot, "store/google-play/PLAY_STORE_DEPLOYMENT.md").isFile)
 
         fun readPngHeader(f: File): Triple<Int, Int, Int> {

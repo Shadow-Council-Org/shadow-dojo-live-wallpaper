@@ -117,7 +117,7 @@ keyPassword=YOUR_KEY_PASSWORD
 Production Google Play Console assets and compliance documentation live in `store/google-play/`:
 - **Submission Playbook & Char-Verified Listing Copy:** `store/google-play/PLAY_STORE_DEPLOYMENT.md`
 - **Play Store Graphics (24-bit RGB PNG, `<= 2:1` contract-tested):** `play-store-icon-512.png` (`512×512`), `feature-graphic-1024x500.png` (`1024×500`), 5 phone screenshots (`1080×1920`, `9:16`), and 10-inch tablet screenshot (`1920×1200`, `16:10`).
-- **Privacy Policy (Zero Data / Zero Permissions):** `PRIVACY_POLICY.md` and standalone web page `docs/privacy-policy.html`.
+- **Privacy Policy (Zero Data / Zero Permissions):** `PRIVACY_POLICY.md` and public GitHub Pages URL [shadow-council-org.github.io/shadow-dojo-live-wallpaper/privacy-policy.html](https://shadow-council-org.github.io/shadow-dojo-live-wallpaper/privacy-policy.html) (site: [shadow-council-org.github.io/shadow-dojo-live-wallpaper](https://shadow-council-org.github.io/shadow-dojo-live-wallpaper/)).
 - **Signed Release Bundle:** `./gradlew bundleRelease` -> `app/build/outputs/bundle/release/app-release.aab` (`469 KB`, `proguard.map` embedded, `0` `.so` libs, `targetSdk = 36`).
 
 ## Install via ADB

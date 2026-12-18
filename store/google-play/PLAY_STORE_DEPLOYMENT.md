@@ -13,7 +13,7 @@ All submission artifacts, listing copy, compliance declarations, and cryptograph
 | **Feature Graphic** | `store/google-play/feature-graphic-1024x500.png` | `1024×500` 24-bit RGB PNG, `< 15 MB`, `>= 120 px` outer text safe margins. |
 | **Phone Screenshots (5×)** | `store/google-play/screenshots/01_dojo_default.png` … `05_amoled_stealth.png` | `1080×1920` (9:16 portrait, 24-bit RGB PNG, `<= 2:1` Play Console limit), authentic live OpenGL ES 3.0 + Settings Studio captures. |
 | **10-inch Tablet Screenshot** | `store/google-play/screenshots/06_tablet_landscape.png` | `1920×1200` (16:10 landscape, 24-bit RGB PNG), authentic live OpenGL ES 3.0 capture. |
-| **Privacy Policy (HTML / MD)** | `docs/privacy-policy.html` / `PRIVACY_POLICY.md` | Must be served over public HTTPS (HTTP 200, no login wall), e.g. `https://www.shadowcouncildojo.com/privacy-policy`. |
+| **Privacy Policy (GitHub Pages)** | `docs/privacy-policy.html` (`docs/privacy-policy/index.html`) | Public HTTPS: `https://shadow-council-org.github.io/shadow-dojo-live-wallpaper/privacy-policy.html` (and `/privacy-policy/`, HTTP 200 without login). |
 | **Checksums** | `store/google-play/SHA256SUMS.txt` | SHA-256 receipts for `app-release.aab`, `app-release.apk`, and store graphics. |
 
 ---
@@ -73,7 +73,7 @@ PRIVACY BY DESIGN
 
 | Play Console Section | Exact Declaration | Grounded Proof in Codebase |
 |---|---|---|
-| **Privacy Policy URL** | Public HTTPS URL hosting `docs/privacy-policy.html` (e.g. `https://www.shadowcouncildojo.com/privacy-policy`) | NOTE: Repository is private on GitHub; deploy `docs/privacy-policy.html` to `shadowcouncildojo.com` (or a public HTTPS endpoint returning HTTP 200) before submission. |
+| **Privacy Policy URL** | `https://shadow-council-org.github.io/shadow-dojo-live-wallpaper/privacy-policy.html` | Public GitHub Pages endpoint (`main` `/docs`, HTTPS enforced, HTTP 200, zero login wall, zero scripts). |
 | **App Access** | All functionality is available without special access | Zero login, zero paywall, zero region lock. |
 | **Ads** | **No**, my app does not contain ads | `0` ad SDKs, `0` runtime dependencies (`app/build.gradle.kts`). |
 | **Content Rating (IARC)** | Complete questionnaire -> **Everyone / PEGI 3 / USK 0** | Non-violent stylized Oni artwork, zero UGC, zero chat, zero internet, zero purchases. |
