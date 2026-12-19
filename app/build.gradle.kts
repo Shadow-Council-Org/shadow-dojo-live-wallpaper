@@ -30,11 +30,11 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.shadowcouncildojo.livewallpaper"
+        applicationId = "com.shadowcouncildojo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.5.1"
+        versionCode = 8
+        versionName = "1.5.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

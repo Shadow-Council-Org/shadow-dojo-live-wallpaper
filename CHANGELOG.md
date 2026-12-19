@@ -2,6 +2,12 @@
 
 All notable changes to **Shadow Council Dojo — Aurora Oni Live Wallpaper** are documented in this file.
 
+## [1.5.2] - 2026-12-19
+
+### Changed — Google Play Package ID Alignment & Automated Play CD Pipeline
+- **Aligned `applicationId` to `com.shadowcouncildojo` (`versionCode = 8`):** Kept Kotlin `namespace = "com.shadowcouncildojo.livewallpaper"`, explicitly qualified `MainActivity` and `DojoWallpaperService` in `AndroidManifest.xml`, and updated Privacy Policy, GitHub Pages, emulator benchmark harness, and Play CD workflow to `com.shadowcouncildojo` to match the Google Play Console app slot.
+- **Automated Google Play Release CD (`.github/workflows/play-store-release.yml`):** Added supply-chain-hardened CD pipeline (`permissions: {}`, Node 24 SHA-pinned `r0adkll/upload-google-play@v1.1.5`, automated `jarsigner`/`apksigner`/`zipalign -P 16`/`proguard.map` audit, ephemeral keystore shredding, and `store/google-play/whatsnew/whatsnew-en-US` release notes).
+
 ## [1.5.1] - 2026-12-19
 
 ### Fixed — POCO X3 Pro / Xiaomi MIUI & HyperOS Lock Screen Support

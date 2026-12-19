@@ -1,7 +1,7 @@
 # Privacy Policy — Shadow Council Dojo: Aurora Oni Live Wallpaper
 
 **Effective Date:** December 18, 2026  
-**Developer:** Shadow Council Dojo (`com.shadowcouncildojo.livewallpaper`)  
+**Developer:** Shadow Council Dojo (`com.shadowcouncildojo`)  
 **Contact:** https://www.shadowcouncildojo.com
 
 ## 1. Summary

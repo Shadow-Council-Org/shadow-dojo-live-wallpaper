@@ -181,7 +181,7 @@ class DojoShaderContractTest {
         for (htmlFile in listOf(pagesIndex, pagesPrivacy, pagesPrivacyAlias)) {
             assertTrue("Missing GitHub Pages file: ${htmlFile.path}", htmlFile.isFile)
             val html = htmlFile.readText(Charsets.UTF_8)
-            assertTrue("${htmlFile.path} must identify com.shadowcouncildojo.livewallpaper", html.contains("com.shadowcouncildojo.livewallpaper"))
+            assertTrue("${htmlFile.path} must identify com.shadowcouncildojo", html.contains("com.shadowcouncildojo"))
             assertTrue("${htmlFile.path} must identify Shadow Council Dojo", html.contains("Shadow Council Dojo"))
             assertFalse("${htmlFile.path} must contain zero external/inline <script> trackers", html.contains("<script", ignoreCase = true))
         }
@@ -257,6 +257,7 @@ class DojoShaderContractTest {
 
         // Google Play CD workflow supply-chain & secret isolation invariants
         val playCd = File(repoRoot, ".github/workflows/play-store-release.yml").readText(Charsets.UTF_8)
+        assertTrue("Play CD must target com.shadowcouncildojo", playCd.contains("packageName: com.shadowcouncildojo"))
         assertTrue("Play CD must enforce top-level empty permissions", playCd.contains("permissions: {}"))
         assertTrue("Play CD must disable checkout credential persistence", playCd.contains("persist-credentials: false"))
         assertTrue("Play CD must validate Gradle wrapper JAR", playCd.contains("gradle/actions/wrapper-validation@"))

@@ -2,7 +2,7 @@
 
 <p align="left">
   <a href="https://github.com/Shadow-Council-Org/shadow-dojo-live-wallpaper/actions/workflows/android-ci.yml"><img src="https://github.com/Shadow-Council-Org/shadow-dojo-live-wallpaper/actions/workflows/android-ci.yml/badge.svg" alt="Android CI"></a>
-  <a href="https://github.com/Shadow-Council-Org/shadow-dojo-live-wallpaper/releases/tag/v1.5.1"><img src="https://img.shields.io/badge/release-v1.5.1-7B2FF7?style=flat-square" alt="Release v1.5.1"></a>
+  <a href="https://github.com/Shadow-Council-Org/shadow-dojo-live-wallpaper/releases/tag/v1.5.2"><img src="https://img.shields.io/badge/release-v1.5.2-7B2FF7?style=flat-square" alt="Release v1.5.2"></a>
   <img src="https://img.shields.io/badge/Android-API%2026%E2%80%9336%20(8.0%E2%80%9316)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android API 26-36">
   <img src="https://img.shields.io/badge/OpenGL%20ES-3.0%20%C2%B7%203--Pass%20MRT%2BSprites-12E0B0?style=flat-square" alt="OpenGL ES 3.0 3-Pass">
   <img src="https://img.shields.io/badge/30%20FPS%20Floor-Adreno%20304%20%7C%20GE8100%20%7C%20Mali--T720%20%7C%201%20GB%20RAM-6366F1?style=flat-square" alt="30 FPS Hardware Floor">
@@ -131,7 +131,7 @@ MIUI and HyperOS (including POCO X3 Pro) restrict third-party live wallpapers on
 ## Install via ADB
 
 ```bash
-adb install -r shadow-dojo-live-wallpaper-v1.5.1.apk
+adb install -r shadow-dojo-live-wallpaper-v1.5.2.apk
 ```
 
 Open **Shadow Council Dojo** from your app drawer and tap **Set as Live Wallpaper**.

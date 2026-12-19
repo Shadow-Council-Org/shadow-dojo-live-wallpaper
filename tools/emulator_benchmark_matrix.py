@@ -46,12 +46,14 @@ DEBUG_APK = REPO_ROOT / "app" / "build" / "outputs" / "apk" / "debug" / "app-deb
 TEST_APK = REPO_ROOT / "app" / "build" / "outputs" / "apk" / "androidTest" / "debug" / "app-debug-androidTest.apk"
 RELEASE_APK = REPO_ROOT / "app" / "build" / "outputs" / "apk" / "release" / "app-release.apk"
 RELEASE_AAB = REPO_ROOT / "app" / "build" / "outputs" / "bundle" / "release" / "app-release.aab"
-APP_ID = "com.shadowcouncildojo.livewallpaper"
-WALLPAPER_COMPONENT = f"{APP_ID}/.DojoWallpaperService"
+APP_ID = "com.shadowcouncildojo"
+CODE_PKG = "com.shadowcouncildojo.livewallpaper"
+MAIN_ACTIVITY = f"{APP_ID}/{CODE_PKG}.MainActivity"
+WALLPAPER_COMPONENT = f"{APP_ID}/{CODE_PKG}.DojoWallpaperService"
 TEST_RUNNER = f"{APP_ID}.test/androidx.test.runner.AndroidJUnitRunner"
-BENCH_TEST_CLASS = f"{APP_ID}.DojoDeviceBenchmarkTest"
-BREAK_TEST_CLASS = f"{APP_ID}.DojoBreakingPointStressTest"
-UI_TEST_CLASS = f"{APP_ID}.DojoMainActivityUiTest"
+BENCH_TEST_CLASS = f"{CODE_PKG}.DojoDeviceBenchmarkTest"
+BREAK_TEST_CLASS = f"{CODE_PKG}.DojoBreakingPointStressTest"
+UI_TEST_CLASS = f"{CODE_PKG}.DojoMainActivityUiTest"
 
 
 def resolve_sdk_root() -> Path:
@@ -723,7 +725,7 @@ def launch_and_benchmark_device(
         wait_time_ms = -1
         try:
             start_proc = run_cmd(
-                [str(adb), "-s", serial, "shell", "am", "start", "-S", "-W", "-n", f"{APP_ID}/.MainActivity"],
+                [str(adb), "-s", serial, "shell", "am", "start", "-S", "-W", "-n", MAIN_ACTIVITY],
                 env=env,
                 timeout=40,
             )
@@ -735,13 +737,13 @@ def launch_and_benchmark_device(
                 wait_time_ms = int(wait_m.group(1))
         except subprocess.TimeoutExpired:
             run_cmd([str(adb), "-s", serial, "shell", "input", "keyevent", "82"], env=env, timeout=10)
-            run_cmd([str(adb), "-s", serial, "shell", "am", "start", "-S", "-n", f"{APP_ID}/.MainActivity"], env=env, timeout=20)
+            run_cmd([str(adb), "-s", serial, "shell", "am", "start", "-S", "-n", MAIN_ACTIVITY], env=env, timeout=20)
 
         time.sleep(3.0)
         lc = run_cmd([str(adb), "-s", serial, "logcat", "-d"], env=env, timeout=20)
         if cold_start_ms <= 0:
             disp_m = re.search(
-                r"Displayed\s+com\.shadowcouncildojo\.livewallpaper/\.MainActivity:\s+\+(?:(\d+)s)?(\d+)ms",
+                r"Displayed\s+com\.shadowcouncildojo/(?:com\.shadowcouncildojo\.livewallpaper)?\.MainActivity:\s+\+(?:(\d+)s)?(\d+)ms",
                 lc.stdout,
             )
             if disp_m:
@@ -1126,7 +1128,7 @@ def run_production_release_smoke_on_device(
 
         run_cmd([str(adb), "-s", serial, "logcat", "-c"], env=env, timeout=15)
         start_rel = run_cmd(
-            [str(adb), "-s", serial, "shell", "am", "start", "-S", "-W", "-n", f"{APP_ID}/.MainActivity"],
+            [str(adb), "-s", serial, "shell", "am", "start", "-S", "-W", "-n", MAIN_ACTIVITY],
             env=env,
             timeout=40,
         )

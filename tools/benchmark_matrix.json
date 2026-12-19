@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "applicationId": "com.shadowcouncildojo.livewallpaper",
+  "applicationId": "com.shadowcouncildojo",
   "minSupportedApi": 26,
   "maxSupportedApi": 36,
   "warmupFrames": 20,

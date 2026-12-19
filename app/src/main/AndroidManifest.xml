@@ -26,7 +26,7 @@
         tools:targetApi="33">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.shadowcouncildojo.livewallpaper.MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -35,7 +35,7 @@
         </activity>
 
         <service
-            android:name=".DojoWallpaperService"
+            android:name="com.shadowcouncildojo.livewallpaper.DojoWallpaperService"
             android:directBootAware="true"
             android:exported="true"
             android:label="@string/wallpaper_label"
