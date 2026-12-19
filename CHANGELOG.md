@@ -2,6 +2,18 @@
 
 All notable changes to **Shadow Council Dojo — Aurora Oni Live Wallpaper** are documented in this file.
 
+## [1.5.1] - 2026-12-19
+
+### Fixed — POCO X3 Pro / Xiaomi MIUI & HyperOS Lock Screen Support
+- **Lock-Screen Wake & Keyguard Lifecycle Hardening (`DojoWallpaperService.kt`, `WallpaperLifecycleState.kt`):**
+  - Overrode `onSurfaceRedrawNeeded(SurfaceHolder)` with bounded synchronous redraw (`<= 250 ms`) and added an initial frame swap during `initializePipeline()` so Android / MIUI Keyguard never displays an uninitialized black buffer on lock-screen wake.
+  - Added pure deterministic `WallpaperLifecycleReducer` to fix a sleep/wake pause deadlock when MIUI sends `android.wallpaper.goingtosleep` without a matching `onVisibilityChanged(false)` or `android.wallpaper.wakingup`, while preserving `0`-tick screen-off CPU burn.
+  - Added `holder.surface.isValid` guard before EGL draw/swap so early lock-screen surface teardown triggers clean EGL recovery.
+- **Zero-Permission POCO / Xiaomi / Redmi Lock Screen Fix Guide (`OemLockScreenSupport`, `MainActivity.kt`):**
+  - Automatically surfaces a contextual **POCO / Xiaomi Lock Screen Fix** entry beneath *Set as Live Wallpaper* on Xiaomi/POCO/Redmi/MIUI/HyperOS devices (or on any OEM whenever a static `FLAG_LOCK` wallpaper is overriding our active home-screen live wallpaper) plus an always-accessible **Lock Screen Setup Help** button below the fold.
+  - Provides the exact 4-step MIUI Themes live-engine unlock instructions with 1-tap shortcuts to **Open Wallpapers** (`ACTION_SET_WALLPAPER` / `ACTION_LIVE_WALLPAPER_CHOOSER`) and **App Battery Info** (`ACTION_APPLICATION_DETAILS_SETTINGS` for *No restrictions* + *Autostart*).
+- **Regression Coverage:** Added `WallpaperLifecycleAndOemTest`, updated `DojoShaderContractTest` and `DojoMainActivityUiTest`, and bumped `versionCode = 7`.
+
 ## [1.5.0] - 2026-12-18
 
 ### Added — Official Dojo Mask Branding & Google Play Store Deployment Kit

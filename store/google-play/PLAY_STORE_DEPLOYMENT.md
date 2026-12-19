@@ -1,4 +1,4 @@
-# Google Play Store Deployment Kit — Shadow Council Dojo (`v1.5.0`, `versionCode = 6`)
+# Google Play Store Deployment Kit — Shadow Council Dojo (`v1.5.1`, `versionCode = 7`)
 
 All submission artifacts, listing copy, compliance declarations, and cryptographic verification steps required to publish `com.shadowcouncildojo.livewallpaper` on Google Play Console (2026 policy compliant, `targetSdk = 36`, Android 8.0–16).
 
@@ -8,7 +8,7 @@ All submission artifacts, listing copy, compliance declarations, and cryptograph
 
 | Artifact | Path | Spec & Limits |
 |---|---|---|
-| **Signed Android App Bundle** | `app/build/outputs/bundle/release/app-release.aab` | Play Upload-signed (`RSA-4096`), `minSdk = 26`, `targetSdk = 36`, `versionCode = 6`, `versionName = "1.5.0"`, R8 minified + shrunk, `proguard.map` embedded inside `BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map`, `0` `.so` native libs (`16 KB` page-size compliant). |
+| **Signed Android App Bundle** | `app/build/outputs/bundle/release/app-release.aab` | Play Upload-signed (`RSA-4096`), `minSdk = 26`, `targetSdk = 36`, `versionCode = 7`, `versionName = "1.5.1"`, R8 minified + shrunk, `proguard.map` embedded inside `BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map`, `0` `.so` native libs (`16 KB` page-size compliant). |
 | **App Icon (512 px)** | `store/google-play/play-store-icon-512.png` | `512×512` 24-bit RGB PNG, `< 1 MB`, full-bleed square (no baked rounded corners — Google Play applies dynamic masking). |
 | **Feature Graphic** | `store/google-play/feature-graphic-1024x500.png` | `1024×500` 24-bit RGB PNG, `< 15 MB`, `>= 120 px` outer text safe margins. |
 | **Phone Screenshots (5×)** | `store/google-play/screenshots/01_dojo_default.png` … `05_amoled_stealth.png` | `1080×1920` (9:16 portrait, 24-bit RGB PNG, `<= 2:1` Play Console limit), authentic live OpenGL ES 3.0 + Settings Studio captures. |
@@ -52,11 +52,11 @@ PRIVACY BY DESIGN
 • Zero Ads, Analytics, Trackers, or Third-Party SDKs
 ```
 
-### Release Notes — `v1.5.0` (`276 / 500` chars)
+### Release Notes — `v1.5.1` (`323 / 500` chars)
 ```text
-• New official Shadow Council Dojo Mask adaptive launcher icon and Material You monochrome icon
-• Upgraded Android wallpaper picker thumbnail to a clean, borderless OpenGL ES 3.0 render
-• Full Google Play Store Android 16 (API 36) release packaging and device catalog metadata
+• Fixed lock-screen wake rendering (onSurfaceRedrawNeeded + MIUI sleep/wake deadlock guard)
+• Added built-in POCO / Xiaomi MIUI & HyperOS Lock Screen Fix guide with 1-tap Wallpapers & Battery settings shortcuts
+• Official Shadow Council Dojo Mask adaptive & Material You monochrome icons + clean borderless picker thumbnail
 ```
 
 ### Store Settings & Categorization
@@ -100,12 +100,12 @@ PRIVACY BY DESIGN
 3. **Upload Bundle & Verify Deobfuscation Map:**
    - Upload `app/build/outputs/bundle/release/app-release.aab` to your target track (**Internal testing** -> **Closed testing** -> **Production**).
    - Verify Play Console detects:
-     - `Version code: 6 (1.5.0)`
+     - `Version code: 7 (1.5.1)`
      - `Target SDK: 36 (Android 16)` / `Min SDK: 26 (Android 8.0)`
      - `ReTrace / ProGuard mapping file`: **Automatically uploaded** from `BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map`.
      - `16 KB page size`: **Compatible** (`0` native `.so` libraries).
 4. **Testing Track Requirement (Google Play 2024–2026 Policy):**
    - **Organization Developer Account:** May proceed directly after Internal testing to Production review.
-   - **Personal Developer Account (created after Nov 13, 2023):** Must run a **Closed testing** track with at least **12 opted-in testers continuously for 14 days** before Production access unlocks. Start Closed Testing immediately after uploading `v1.5.0` (`versionCode = 6`).
+   - **Personal Developer Account (created after Nov 13, 2023):** Must run a **Closed testing** track with at least **12 opted-in testers continuously for 14 days** before Production access unlocks. Start Closed Testing immediately after uploading `v1.5.1` (`versionCode = 7`).
 5. **Pre-Launch Report Check:**
    - Upload to **Internal testing** first to trigger Google Play's automated Firebase Test Lab **Pre-launch report** across physical OEM devices, confirm `0` crashes / `0` accessibility / `0` security warnings, then promote the exact signed bundle to Closed Testing / Production.

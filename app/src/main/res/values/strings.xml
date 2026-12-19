@@ -41,4 +41,15 @@
     <string name="fps_auto">Auto</string>
     <string name="fps_60">60 FPS</string>
     <string name="fps_30">30 FPS</string>
+
+    <string name="btn_poco_lock_fix">Lock Screen Not Applying? (POCO / Xiaomi Fix)</string>
+    <string name="btn_static_lock_blocked">Static Lock Screen Blocking Wallpaper — Tap to Fix</string>
+    <string name="btn_lock_screen_help">Lock Screen Setup Help (POCO / Xiaomi / OEM)</string>
+    <string name="cd_lock_screen_help">Open step-by-step guide to enable live wallpaper on lock screen for POCO, Xiaomi MIUI, HyperOS, and other Android devices</string>
+    <string name="dialog_lock_fix_title">Lock Screen Live Wallpaper Fix</string>
+    <string name="dialog_lock_fix_body">Xiaomi, POCO (including POCO X3 Pro), and Redmi devices on MIUI / HyperOS lock the Lock Screen to the built-in Themes engine by default.\n\nTo enable Shadow Council Dojo on your Lock Screen:\n\n1. Turn OFF Wallpaper Carousel (Settings \u2192 Lock screen \u2192 Wallpaper Carousel) and set your Lock Screen theme style to Default.\n\n2. Tap \"Open Wallpapers\" below, open Live Wallpapers in the Themes app, and apply any stock live/video wallpaper to BOTH (Home &amp; Lock screen) once. This unlocks MIUI\'s lock-screen live engine.\n\n3. Return here and tap \"Set as Live Wallpaper\" to apply Shadow Council Dojo.\n\n4. Tap \"App Battery Info\" below \u2192 set Battery saver to \"No restrictions\" and enable \"Autostart\" so MIUI does not stop the wallpaper on lock.</string>
+    <string name="dialog_btn_open_wallpapers">Open Wallpapers</string>
+    <string name="dialog_btn_battery_info">App Battery Info</string>
+    <string name="dialog_btn_close">Close</string>
+    <string name="chooser_system_wallpapers">Open System Wallpapers / Themes</string>
 </resources>

@@ -230,6 +230,9 @@ class DojoShaderContractTest {
         assertTrue("Service must drive frames via Choreographer", svc.contains("Choreographer.getInstance()"))
         assertTrue("Service must auto-recover on EGL_CONTEXT_LOST", svc.contains("scheduleRecovery()"))
         assertTrue("Service must override onZoomChanged", svc.contains("override fun onZoomChanged("))
+        assertTrue("Service must override onSurfaceRedrawNeeded for MIUI/Keyguard lock-screen wake", svc.contains("override fun onSurfaceRedrawNeeded("))
+        assertTrue("Service must use WallpaperLifecycleReducer to prevent sleep/wake lockouts", svc.contains("WallpaperLifecycleReducer()"))
+        assertTrue("Service must verify surface.isValid before drawing", svc.contains("surface.isValid"))
         assertTrue("Service must listen to thermal status", svc.contains("OnThermalStatusChangedListener"))
         assertTrue("Service must call notifyColorsChanged", svc.contains("notifyColorsChanged()"))
         // Android 12+ D2D exclusion file exists and blocks device-transfer

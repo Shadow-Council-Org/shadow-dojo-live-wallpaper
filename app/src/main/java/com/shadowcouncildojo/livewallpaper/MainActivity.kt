@@ -1,10 +1,8 @@
 package com.shadowcouncildojo.livewallpaper
 
 import android.app.Activity
-import android.app.WallpaperManager
-import android.content.ComponentName
+import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Outline
@@ -67,6 +65,8 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var sensorManager: SensorManager
     private lateinit var lockGuideOverlay: View
     private lateinit var lockGuideButton: Button
+    private lateinit var lockFixSlot: FrameLayout
+    private var activeLockFixDialog: AlertDialog? = null
     private val tiltTracker = GyroTiltTracker()
     private val quatBuf = FloatArray(4)
     private var lastSensorNs = 0L
@@ -142,6 +142,7 @@ class MainActivity : Activity(), SensorEventListener {
         cfg = SettingsStore.load(this)
         renderer.settings = cfg
         syncUiFromConfig()
+        refreshLockScreenFixBanner()
         glView.onResume()
         startPreviewPacing()
         updateGyroSensorState()
@@ -169,6 +170,8 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        activeLockFixDialog?.dismiss()
+        activeLockFixDialog = null
         stopGyroSensor()
         super.onDestroy()
     }
@@ -248,15 +251,86 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     private fun launchWallpaperPicker() {
-        val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
-            putExtra(
-                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                ComponentName(this@MainActivity, DojoWallpaperService::class.java)
+        val primary = OemLockScreenSupport.buildChangeLiveWallpaperIntent(this)
+        runCatching { startActivity(primary) }.onFailure {
+            runCatching { startActivity(OemLockScreenSupport.buildLiveWallpaperChooserIntent()) }.onFailure {
+                runCatching {
+                    startActivity(
+                        OemLockScreenSupport.buildSystemWallpaperChooserIntent(
+                            getString(R.string.chooser_system_wallpapers)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun openSystemWallpapersOrThemes() {
+        val chooser = OemLockScreenSupport.buildSystemWallpaperChooserIntent(
+            getString(R.string.chooser_system_wallpapers)
+        )
+        runCatching { startActivity(chooser) }.onFailure {
+            runCatching { startActivity(OemLockScreenSupport.buildLiveWallpaperChooserIntent()) }
+        }
+    }
+
+    private fun openAppBatterySettings() {
+        runCatching { startActivity(OemLockScreenSupport.buildAppDetailsIntent(packageName)) }
+    }
+
+    private fun refreshLockScreenFixBanner() {
+        if (!::lockFixSlot.isInitialized) return
+        val blockedByStatic = OemLockScreenSupport.isLockScreenBlockedByStatic(this)
+        val showBanner = blockedByStatic || OemLockScreenSupport.isXiaomiFamilyDevice()
+        lockFixSlot.removeAllViews()
+        if (!showBanner) {
+            lockFixSlot.visibility = View.GONE
+            return
+        }
+        lockFixSlot.visibility = View.VISIBLE
+        val btn = Button(this).apply {
+            tag = "lock_screen_fix_banner"
+            text = getString(
+                if (blockedByStatic) R.string.btn_static_lock_blocked else R.string.btn_poco_lock_fix
             )
+            isAllCaps = false
+            setTextColor(if (blockedByStatic) Color.WHITE else COL_CHIP_TEXT)
+            textSize = 12f
+            minHeight = dp(48f)
+            setPadding(dp(12f), 0, dp(12f), 0)
+            background = if (blockedByStatic) {
+                rippleBg(COL_PRIMARY_SOFT, COL_PRIMARY, 1.5f, 12f)
+            } else {
+                rippleBg(COL_CARD, COL_CHIP_BORDER, 1f, 12f)
+            }
+            contentDescription = getString(R.string.cd_lock_screen_help)
+            setOnClickListener {
+                tickHaptic(it)
+                showLockScreenFixDialog()
+            }
         }
-        runCatching { startActivity(intent) }.onFailure {
-            runCatching { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) }
-        }
+        lockFixSlot.addView(
+            btn,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48f))
+        )
+    }
+
+    internal fun showLockScreenFixDialog(): AlertDialog {
+        activeLockFixDialog?.dismiss()
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.dialog_lock_fix_title)
+            .setMessage(R.string.dialog_lock_fix_body)
+            .setPositiveButton(R.string.dialog_btn_open_wallpapers) { _, _ ->
+                openSystemWallpapersOrThemes()
+            }
+            .setNeutralButton(R.string.dialog_btn_battery_info) { _, _ ->
+                openAppBatterySettings()
+            }
+            .setNegativeButton(R.string.dialog_btn_close, null)
+            .create()
+        activeLockFixDialog = dialog
+        dialog.show()
+        return dialog
     }
 
     private fun roundedBg(fill: Int, stroke: Int = 0, strokeWidthDp: Float = 0f, radiusDp: Float = 16f): GradientDrawable =
@@ -440,8 +514,15 @@ class MainActivity : Activity(), SensorEventListener {
                 launchWallpaperPicker()
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50f)).apply {
-            bottomMargin = dp(14f)
+            bottomMargin = dp(10f)
         })
+
+        // Contextual Xiaomi / POCO / blocked static Lock Screen fix slot (hidden with 0 Buttons on clean AOSP)
+        lockFixSlot = FrameLayout(this).apply {
+            tag = "lock_screen_fix_slot"
+            visibility = View.GONE
+        }
+        col.addView(lockFixSlot, lpMatchWrap(bottomDp = 12f))
 
         // 4. Presets Card (with live active-state highlighting)
         col.addView(buildSectionCard(getString(R.string.section_presets)) { card ->
@@ -476,6 +557,25 @@ class MainActivity : Activity(), SensorEventListener {
             addSlider(card, getString(R.string.slider_parallax_strength), 0f, 2.00f, { it.parallaxStrength }) { v -> updateConfig(cfg.copy(parallaxStrength = v)) }
             addFpsSelector(card)
         }, lpMatchWrap(bottomDp = 12f))
+
+        // 7. Always-accessible OEM / POCO / Xiaomi Lock Screen Help entry (below the fold, WCAG AAA 48dp)
+        col.addView(Button(this).apply {
+            tag = "lock_screen_help_button"
+            text = getString(R.string.btn_lock_screen_help)
+            isAllCaps = false
+            setTextColor(COL_CHIP_TEXT)
+            textSize = 12f
+            minHeight = dp(48f)
+            setPadding(dp(14f), 0, dp(14f), 0)
+            background = rippleBg(COL_CARD, COL_BORDER, 1f, 12f)
+            contentDescription = getString(R.string.cd_lock_screen_help)
+            setOnClickListener {
+                tickHaptic(it)
+                showLockScreenFixDialog()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)).apply {
+            bottomMargin = dp(12f)
+        })
 
         return scroll
     }

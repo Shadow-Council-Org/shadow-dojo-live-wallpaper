@@ -97,6 +97,17 @@ class DojoMainActivityUiTest {
                 val resetBtn = findViewByTag(views, "reset_button") as Button
                 resetBtn.performClick()
                 assertEquals(WallpaperSettings.DEFAULT, SettingsStore.load(ctx))
+
+                // 6. Verify POCO / Xiaomi / OEM Lock Screen Fix dialog opens cleanly with all actions
+                val helpBtn = findViewByTag(views, "lock_screen_help_button") as Button
+                val dialog = act.showLockScreenFixDialog()
+                assertTrue("Lock screen fix dialog must be showing", dialog.isShowing)
+                assertNotNull(dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE))
+                assertNotNull(dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL))
+                assertNotNull(dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE))
+                dialog.dismiss()
+                assertFalse("Lock screen fix dialog must dismiss cleanly", dialog.isShowing)
+                assertTrue(helpBtn.contentDescription.toString().isNotBlank())
             }
         }
     }

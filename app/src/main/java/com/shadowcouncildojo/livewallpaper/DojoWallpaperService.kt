@@ -31,6 +31,8 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.view.WindowManager
 
 /**
@@ -68,8 +70,8 @@ class DojoWallpaperService : WallpaperService() {
         private var loggedFirstSensorSample = false
 
         private val mainHandler = Handler(Looper.getMainLooper())
+        private val lifecycle = WallpaperLifecycleReducer()
         private var renderLoop: ChoreographerEglLoop? = null
-        private var engineVisible = false
         private var physicalWidth = 0
         private var physicalHeight = 0
         private var appliedFixedW = 0
@@ -214,6 +216,7 @@ class DojoWallpaperService : WallpaperService() {
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
+            lifecycle.onSurfaceCreated()
             displayRotation = queryDisplayRotation()
             applySurfaceFrameRateHint(holder, effectiveTargetFps().toFloat())
             startRenderLoop(holder)
@@ -237,22 +240,38 @@ class DojoWallpaperService : WallpaperService() {
             }
             renderLoop?.resize(width, height)
             syncDpuSurfaceScale(renderer.currentAtmosLevel)
+            if (lifecycle.shouldRenderContinuously) {
+                renderLoop?.setPaused(false)
+            }
             Log.i(TAG, "Surface resized: ${width}x${height} physical=${physicalWidth}x${physicalHeight} rot=$displayRotation")
+        }
+
+        override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) {
+            super.onSurfaceRedrawNeeded(holder)
+            // Guarantee a fresh, non-black frame synchronously for MIUI / Keyguard lock-screen wake transitions.
+            renderLoop?.requestImmediateRedraw(blocking = true)
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
             super.onVisibilityChanged(visible)
-            if (visible == engineVisible) return
-            engineVisible = visible
+            val wasVisible = lifecycle.visible
+            lifecycle.onVisibilityChanged(visible)
             if (visible) {
                 displayRotation = queryDisplayRotation()
                 renderer.settings = SettingsStore.load(applicationContext)
                 refreshPowerAndFrameRate()
-                registerTiltSensor()
+                if (lifecycle.shouldListenToGyro(renderer.settings.gyroParallax)) {
+                    registerTiltSensor()
+                }
+                // Always unpause even if wasVisible == true (recovers from MIUI CMD_GOING_TO_SLEEP without false visibility).
+                renderLoop?.setPaused(!lifecycle.shouldRenderContinuously)
+                if (!wasVisible) {
+                    renderLoop?.requestImmediateRedraw(blocking = false)
+                }
             } else {
                 unregisterTiltSensor()
+                renderLoop?.setPaused(true)
             }
-            renderLoop?.setPaused(!visible)
         }
 
         override fun onOffsetsChanged(
@@ -268,7 +287,7 @@ class DojoWallpaperService : WallpaperService() {
                 xOffset = xOffset,
                 xOffsetStep = xOffsetStep,
                 isPreview = isPreview,
-                isVisible = engineVisible
+                isVisible = lifecycle.visible
             )
             renderer.sim.setSwipe(effective)
         }
@@ -292,11 +311,26 @@ class DojoWallpaperService : WallpaperService() {
                     val th = if (physicalHeight > 0) physicalHeight else surfaceHolder.surfaceFrame.height()
                     renderer.onTouchDown(x.toFloat(), y.toFloat(), tw, th)
                 }
-                CMD_KEYGUARD_GOING_AWAY, CMD_WAKING_UP -> {
+                CMD_KEYGUARD_GOING_AWAY -> {
+                    lifecycle.onCommandKeyguardGoingAway()
                     renderer.onUnlockFlare()
-                    if (engineVisible) renderLoop?.setPaused(false)
+                    if (lifecycle.shouldListenToGyro(renderer.settings.gyroParallax)) registerTiltSensor()
+                    renderLoop?.setPaused(!lifecycle.shouldRenderContinuously)
                 }
-                CMD_GOING_TO_SLEEP -> renderLoop?.setPaused(true)
+                CMD_WAKING_UP -> {
+                    lifecycle.onCommandWakingUp()
+                    renderer.onUnlockFlare()
+                    if (lifecycle.shouldListenToGyro(renderer.settings.gyroParallax)) registerTiltSensor()
+                    renderLoop?.setPaused(!lifecycle.shouldRenderContinuously)
+                    if (lifecycle.shouldRenderContinuously) {
+                        renderLoop?.requestImmediateRedraw(blocking = false)
+                    }
+                }
+                CMD_GOING_TO_SLEEP -> {
+                    lifecycle.onCommandGoingToSleep()
+                    unregisterTiltSensor()
+                    renderLoop?.setPaused(true)
+                }
             }
             return super.onCommand(action, x, y, z, extras, resultRequested)
         }
@@ -312,6 +346,7 @@ class DojoWallpaperService : WallpaperService() {
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
+            lifecycle.onSurfaceDestroyed()
             mainHandler.removeCallbacksAndMessages(null)
             physicalWidth = 0
             physicalHeight = 0
@@ -346,7 +381,7 @@ class DojoWallpaperService : WallpaperService() {
             val prevFps = renderer.settings.targetFps
             renderer.settings = updated
 
-            if (engineVisible && updated.gyroParallax != prevGyro) {
+            if (lifecycle.shouldListenToGyro(true) && updated.gyroParallax != prevGyro) {
                 if (updated.gyroParallax) registerTiltSensor() else unregisterTiltSensor()
             }
             if (updated.targetFps != prevFps) {
@@ -429,7 +464,7 @@ class DojoWallpaperService : WallpaperService() {
                 holder = holder,
                 renderer = renderer,
                 initialTargetFps = effectiveTargetFps(),
-                initialPaused = !engineVisible,
+                initialPaused = !lifecycle.shouldRenderContinuously,
                 onPipelineReady = {
                     mainHandler.post {
                         refreshPowerAndFrameRate()
@@ -533,6 +568,32 @@ class DojoWallpaperService : WallpaperService() {
             }
         }
 
+        /**
+         * Renders and swaps a single fresh frame immediately (used by [onSurfaceRedrawNeeded] and
+         * lock-screen wake transitions so MIUI / Android Keyguard never displays an uninitialized black buffer).
+         */
+        fun requestImmediateRedraw(blocking: Boolean) {
+            if (!::handler.isInitialized || stopped) return
+            val latch = if (blocking) CountDownLatch(1) else null
+            val posted = handler.post {
+                try {
+                    if (stopped) return@post
+                    val surface = holder.surface
+                    if (surface == null || !surface.isValid) return@post
+                    if (!eglReady) {
+                        initializePipeline()
+                    } else if (curW > 0 && curH > 0) {
+                        renderAndSwapSingleFrame(System.nanoTime())
+                    }
+                } finally {
+                    latch?.countDown()
+                }
+            }
+            if (posted && latch != null) {
+                runCatching { latch.await(250L, TimeUnit.MILLISECONDS) }
+            }
+        }
+
         fun stop() {
             stopped = true
             if (::handler.isInitialized) {
@@ -573,6 +634,10 @@ class DojoWallpaperService : WallpaperService() {
                 recoveryAttempts = 0
                 lastRenderedNs = 0L
                 onPipelineReady()
+                // Always present one initial frame even if created while paused so Keyguard / preview never flashes black.
+                if (curW > 0 && curH > 0) {
+                    renderAndSwapSingleFrame(System.nanoTime())
+                }
                 if (!paused) scheduleFrame()
             } catch (t: Throwable) {
                 Log.e(TAG, "GL shader init error; scheduling recovery", t)
@@ -608,16 +673,14 @@ class DojoWallpaperService : WallpaperService() {
             }
         }
 
-        override fun doFrame(frameTimeNanos: Long) {
-            frameScheduled = false
-            if (stopped || paused || !eglReady) return
-
-            if (lastRenderedNs != 0L && (frameTimeNanos - lastRenderedNs) < minFrameIntervalNs) {
-                scheduleFrame()
-                return
+        private fun renderAndSwapSingleFrame(frameTimeNanos: Long): Boolean {
+            val surface = holder.surface
+            if (surface == null || !surface.isValid) {
+                eglReady = false
+                scheduleRecovery()
+                return false
             }
-
-            try {
+            return try {
                 val tStartNs = System.nanoTime()
                 renderer.drawFrame()
                 if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
@@ -629,7 +692,7 @@ class DojoWallpaperService : WallpaperService() {
                         Log.w(TAG, "EGL swap error 0x${err.toString(16)}; auto-recovering EGL context")
                         eglReady = false
                         scheduleRecovery()
-                        return
+                        return false
                     }
                 } else {
                     val workMs = (System.nanoTime() - tStartNs) / 1_000_000f
@@ -640,14 +703,27 @@ class DojoWallpaperService : WallpaperService() {
                     lastRenderedNs = frameTimeNanos
                     recoveryAttempts = 0
                 }
+                true
             } catch (t: Throwable) {
                 Log.e(TAG, "Wallpaper GL frame error; auto-recovering", t)
                 eglReady = false
                 scheduleRecovery()
+                false
+            }
+        }
+
+        override fun doFrame(frameTimeNanos: Long) {
+            frameScheduled = false
+            if (stopped || paused || !eglReady) return
+
+            if (lastRenderedNs != 0L && (frameTimeNanos - lastRenderedNs) < minFrameIntervalNs) {
+                scheduleFrame()
                 return
             }
 
-            scheduleFrame()
+            if (renderAndSwapSingleFrame(frameTimeNanos)) {
+                scheduleFrame()
+            }
         }
 
         private fun initEgl(): Boolean {
