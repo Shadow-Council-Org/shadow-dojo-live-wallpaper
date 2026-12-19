@@ -1,0 +1,3 @@
+• Fixed lock-screen wake rendering (onSurfaceRedrawNeeded + MIUI sleep/wake deadlock guard)
+• Added built-in POCO / Xiaomi MIUI & HyperOS Lock Screen Fix guide with 1-tap Wallpapers & Battery settings shortcuts
+• Official Shadow Council Dojo Mask adaptive & Material You monochrome icons + clean borderless picker thumbnail

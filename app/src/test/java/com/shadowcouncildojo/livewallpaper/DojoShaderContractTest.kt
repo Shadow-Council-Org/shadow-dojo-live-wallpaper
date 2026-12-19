@@ -254,6 +254,22 @@ class DojoShaderContractTest {
         assertTrue("CI must enforce top-level empty permissions", ci.contains("permissions: {}"))
         assertTrue("CI must disable checkout credential persistence", ci.contains("persist-credentials: false"))
         assertTrue("CI must validate Gradle wrapper JAR", ci.contains("gradle/actions/wrapper-validation@"))
+
+        // Google Play CD workflow supply-chain & secret isolation invariants
+        val playCd = File(repoRoot, ".github/workflows/play-store-release.yml").readText(Charsets.UTF_8)
+        assertTrue("Play CD must enforce top-level empty permissions", playCd.contains("permissions: {}"))
+        assertTrue("Play CD must disable checkout credential persistence", playCd.contains("persist-credentials: false"))
+        assertTrue("Play CD must validate Gradle wrapper JAR", playCd.contains("gradle/actions/wrapper-validation@"))
+        assertFalse("Play CD must never run on untrusted pull_request triggers", playCd.contains("pull_request"))
+        assertTrue(
+            "Play CD must pin r0adkll/upload-google-play to an immutable 40-hex commit SHA",
+            Regex("""r0adkll/upload-google-play@[0-9a-f]{40}\b""").containsMatchIn(playCd)
+        )
+        assertTrue("Play CD must shred ephemeral keystore in always() cleanup", playCd.contains("shred -u \"\$RUNNER_TEMP/release.jks\""))
+        val whatsNew = File(repoRoot, "store/google-play/whatsnew/whatsnew-en-US")
+        assertTrue("Play CD whatsnew-en-US must exist", whatsNew.isFile)
+        val whatsNewLen = whatsNew.readText(Charsets.UTF_8).trim().length
+        assertTrue("whatsnew-en-US ($whatsNewLen chars) must be 1..500 chars for Google Play", whatsNewLen in 1..500)
         // Zero third-party runtime dependencies + hardened APK packaging
         assertFalse("Zero third-party implementation() runtime deps allowed", Regex("""\bimplementation\s*\(""").containsMatchIn(gradle))
         assertTrue("Legacy v1 JAR signing must stay disabled for minSdk 26+", gradle.contains("enableV1Signing = false"))

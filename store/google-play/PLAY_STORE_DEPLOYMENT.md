@@ -109,3 +109,29 @@ PRIVACY BY DESIGN
    - **Personal Developer Account (created after Nov 13, 2023):** Must run a **Closed testing** track with at least **12 opted-in testers continuously for 14 days** before Production access unlocks. Start Closed Testing immediately after uploading `v1.5.1` (`versionCode = 7`).
 5. **Pre-Launch Report Check:**
    - Upload to **Internal testing** first to trigger Google Play's automated Firebase Test Lab **Pre-launch report** across physical OEM devices, confirm `0` crashes / `0` accessibility / `0` security warnings, then promote the exact signed bundle to Closed Testing / Production.
+
+---
+
+## 5. Automated GitHub Actions -> Google Play CI/CD Pipeline
+
+The hardened CD workflow `.github/workflows/play-store-release.yml` builds, verifies, signs, audits (`jarsigner`, `apksigner`, `16 KB` `zipalign`, `proguard.map`, `0` `.so`), and uploads `app-release.aab` + `mapping.txt` + `store/google-play/whatsnew/whatsnew-en-US` automatically on every `v*` tag push (to `internal`) or on-demand via **Actions -> Google Play Release CD -> Run workflow** (`internal`, `alpha`, `beta`, `production`).
+
+### One-Time Prerequisites (Google Play 2026 Policy)
+1. **Manual First Upload Required:** Google Play's Android Developer API requires the very first `.aab` of a brand-new app to be uploaded manually once in Play Console (**Test and release -> Testing -> Internal testing -> Create new release**). All subsequent releases (`versionCode = 8+`) publish automatically via CI/CD.
+2. **Create Google Cloud Service Account & Enable Play Developer API:**
+   - Open [Google Cloud Console](https://console.cloud.google.com/) -> create/select project -> **APIs & Services -> Library** -> enable **Google Play Android Developer API** (`androidpublisher.googleapis.com`).
+   - Go to **IAM & Admin -> Service Accounts -> Create Service Account** (e.g., `play-publisher-ci`, zero GCP IAM roles required) -> **Keys -> Add key -> Create new key -> JSON** -> download the `.json` key file.
+3. **Invite Service Account in Google Play Console (2026 Flow):**
+   - Open [Google Play Console](https://play.google.com/console) -> **Users and permissions -> Invite new users**.
+   - Paste the Service Account email (`...@<project>.iam.gserviceaccount.com`).
+   - Under **App permissions**, add **Shadow Council Dojo Wallpaper** and enable **Releases** permissions (*View app information*, *Release to testing tracks*, *Release apps to production, exclude devices, and use Play App Signing*) -> **Invite user**.
+4. **Add the Single Remaining GitHub Secret (`PLAY_SERVICE_ACCOUNT_JSON`):**
+   - The 4 Android upload-signing secrets (`RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`) are already configured on `Shadow-Council-Org/shadow-dojo-live-wallpaper`.
+   - Upload the downloaded JSON key (never commit it to Git):
+     ```powershell
+     Get-Content -Raw "C:\path\to\play-service-account.json" | gh secret set PLAY_SERVICE_ACCOUNT_JSON --repo Shadow-Council-Org/shadow-dojo-live-wallpaper
+     ```
+5. **Release Flow Going Forward:**
+   - Bump `versionCode` + `versionName` in `app/build.gradle.kts` and update `store/google-play/whatsnew/whatsnew-en-US` (`<= 500` chars).
+   - Push a tag (`git tag -a v1.5.2 -m "..." && git push origin v1.5.2`) -> **Google Play Release CD** automatically publishes to **Internal testing**; use **Run workflow** to promote/deploy to `alpha`, `beta`, or `production` (select `status: draft` if the app is still in Play Console initial Draft state).
+
